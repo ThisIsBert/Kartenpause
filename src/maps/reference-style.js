@@ -44,22 +44,23 @@ export function createReferenceStyle(language = 'de') {
       { id: 'disputed-borders', type: 'line', ...source('boundary'),
         filter: ['all', border, ['==', ['get', 'disputed'], 1]],
         paint: { 'line-color': c.border, 'line-width': width, 'line-dasharray': [3, 2] } },
-      // Town labels have priority over water names, with collision detection
-      // keeping labels sparse. Country labels disappear at local scales.
-      label('cities', 'place', ['==', ['get', 'class'], 'city'], 2,
-        ['interpolate', ['linear'], ['zoom'], 3, 11, 8, 14, 14, 17], c.place,
-        { ...placeMarker, 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] }),
-      label('towns', 'place', ['==', ['get', 'class'], 'town'], 6, 12, c.place, placeMarker),
-      label('villages', 'place', ['==', ['get', 'class'], 'village'], 9, 11.5, c.place, placeMarker),
-      label('localities', 'place', ['match', ['get', 'class'], ['hamlet', 'suburb', 'neighbourhood', 'quarter', 'isolated_dwelling'], true, false], 12, 11, c.place, placeMarker),
-      { ...label('countries', 'place', ['==', ['get', 'class'], 'country'], 1, 12, c.country,
-        { 'text-letter-spacing': 0.12, 'text-transform': 'uppercase' }), maxzoom: 7 },
       label('river-names', 'waterway', ['!=', ['get', 'brunnel'], 'tunnel'], 7, 11, c.waterline,
         { 'text-font': ['Noto Sans Italic'], 'symbol-placement': 'line', 'symbol-spacing': 450, 'text-offset': [0, 1] }),
       label('water-names', 'water_name', ['==', ['geometry-type'], 'Point'], 2, 11, c.waterline,
         { 'text-font': ['Noto Sans Italic'] }),
       label('water-line-names', 'water_name', ['==', ['geometry-type'], 'LineString'], 5, 11, c.waterline,
-        { 'text-font': ['Noto Sans Italic'], 'symbol-placement': 'line', 'symbol-spacing': 450 })
+        { 'text-font': ['Noto Sans Italic'], 'symbol-placement': 'line', 'symbol-spacing': 450 }),
+      // MapLibre places symbol layers in reverse style order. Put the most
+      // important settlements last so smaller places and water names cannot
+      // hide them when additional labels become eligible while zooming.
+      { ...label('countries', 'place', ['==', ['get', 'class'], 'country'], 1, 12, c.country,
+        { 'text-letter-spacing': 0.12, 'text-transform': 'uppercase' }), maxzoom: 7 },
+      label('localities', 'place', ['match', ['get', 'class'], ['hamlet', 'suburb', 'neighbourhood', 'quarter', 'isolated_dwelling'], true, false], 12, 11, c.place, placeMarker),
+      label('villages', 'place', ['==', ['get', 'class'], 'village'], 9, 11.5, c.place, placeMarker),
+      label('towns', 'place', ['==', ['get', 'class'], 'town'], 6, 12, c.place, placeMarker),
+      label('cities', 'place', ['==', ['get', 'class'], 'city'], 2,
+        ['interpolate', ['linear'], ['zoom'], 3, 11, 8, 14, 14, 17], c.place,
+        { ...placeMarker, 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] })
     ]
   };
 }

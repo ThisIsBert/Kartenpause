@@ -111,3 +111,23 @@ test('drawing coordinates accept newly exposed areas and preserve old points acr
   assert.deepEqual(drawing.latLngToPixel(zoomed.pixelToLatLng(inNewRaster)), [130, 30]);
   assert.deepEqual(drawing.pixelToLatLng(anchor), ll);
 });
+
+test('major city labels keep collision priority as smaller places appear while zooming', () => {
+  for (const language of ['de', 'en']) {
+    const style = createReferenceStyle(language);
+    // MapLibre attempts symbol placement from the last style layer backwards.
+    const priority = style.layers.filter(layer => layer.type === 'symbol').reverse();
+    const expected = ['cities', 'towns', 'villages', 'localities'];
+    for (let zoom = 2; zoom <= 18; zoom += 0.5) {
+      const visible = priority.filter(layer => zoom >= (layer.minzoom ?? 0) && zoom < (layer.maxzoom ?? 24));
+      assert.equal(visible[0].id, 'cities', `${language}, zoom ${zoom}`);
+      const places = visible.filter(layer => expected.includes(layer.id)).map(layer => layer.id);
+      assert.deepEqual(places, expected.filter(id => places.includes(id)));
+      for (const water of visible.filter(layer => layer['source-layer'] !== 'place')) {
+        assert.ok(visible.indexOf(water) > visible.findLastIndex(layer => expected.includes(layer.id)));
+      }
+    }
+    assert.deepEqual(priority[0].layout['symbol-sort-key'], ['coalesce', ['get', 'rank'], 99]);
+    assert.notEqual(priority[0].layout['text-allow-overlap'], true);
+  }
+});
