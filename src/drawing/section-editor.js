@@ -221,7 +221,7 @@ export function createSectionEditor({ map, renderer, magnetic, project, unprojec
       }
       if (ready) return;
       if (method === 'magnetic') {
-        if (!magnetic.isPicking && nearEnd(project(ll))) { try { magnetic.toAnchor(unproject(end.point)); } catch (error) { status(error.message); } }
+        if (!magnetic.isPicking && nearEnd(project(ll))) { try { magnetic.toAnchor(unproject(end.point), { autoAccept: true }); } catch (error) { status(error.message); } }
         else magnetic.click(ll, modifiers);
       } else {
         const point = project(ll);

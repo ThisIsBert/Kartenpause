@@ -36,14 +36,6 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         notice.hidden = !unavailable;
         bindText(notice, () => unavailable ? t('Referenzkarte nicht vollständig verfügbar. Bitte Internetverbindung prüfen oder eine andere Basiskarte wählen.') : '');
       }),
-      esriStreet: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-        maxZoom: 19, crossOrigin: true,
-        attribution: 'Tiles &copy; Esri'
-      }),
-      esriTopo: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
-        maxZoom: 19, crossOrigin: true,
-        attribution: 'Tiles &copy; Esri'
-      }),
       osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19, crossOrigin: true,
         attribution: t('&copy; OpenStreetMap-Mitwirkende')
@@ -286,9 +278,9 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       }
       document.getElementById('enterDrawing').disabled = busy || !!capture;
       document.getElementById('cancelGeoreference').disabled = busy;
-      bindText(document.getElementById('imageFilename'), () => imageName || t('Noch keine Pixelkarte geladen.'), false);
+      bindText(document.getElementById('imageFilename'), () => imageName || t('Noch keine Karte/Vorlage geladen.'), false);
       for (const id of ['opacity', 'showRaster', 'pixelView']) document.getElementById(id).disabled = !image || !fitted;
-      bindAttribute(document.getElementById('rasterControls'), 'title', () => fitted ? t('Darstellung der Pixelkarte') : t('Pixelkarte zuerst mit dem Werkzeug Georeferenzieren zuweisen'));
+      bindAttribute(document.getElementById('rasterControls'), 'title', () => fitted ? t('Darstellung der Karte/Vorlage') : t('Karte/Vorlage zuerst mit dem Werkzeug „Karte/Vorlage einpassen“ zuweisen'));
       const enough = points.filter(p => p.fit).length >= 3;
       ui.addPoint.disabled = !image || busy || !!capture;
       ui.clearPoints.disabled = !points.length || busy;
@@ -375,7 +367,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
     function updateCapture() {
       document.body.classList.toggle('capture-source', capture?.phase === 'source'); document.body.classList.toggle('capture-target', capture?.phase === 'target');
       document.body.classList.toggle('capture-overlay', !!capture && overlaySourceAvailable());
-      bindText(ui.captureStatus, () => capture ? capture.phase === 'source' ? overlaySourceAvailable() ? tr`Punkt ${capture.id}: Ort im Originalbild oder auf der überlagerten Pixelkarte wählen.` : tr`Punkt ${capture.id}: Ort im Originalbild wählen.` : tr`Punkt ${capture.id}: Denselben Ort auf der Basiskarte wählen.` : '');
+      bindText(ui.captureStatus, () => capture ? capture.phase === 'source' ? overlaySourceAvailable() ? tr`Punkt ${capture.id}: Ort im Originalbild oder auf der überlagerten Karte/Vorlage wählen.` : tr`Punkt ${capture.id}: Ort im Originalbild wählen.` : tr`Punkt ${capture.id}: Denselben Ort auf der Basiskarte wählen.` : '');
       overlay.redraw();
       updateAvailability();
     }
@@ -394,7 +386,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         const frame = overlay._canvas.getBoundingClientRect();
         const point = { x: e.originalEvent.clientX - frame.left, y: e.originalEvent.clientY - frame.top };
         const source = sourceFromTriangles(point, overlay._triangles || [], image.naturalWidth, image.naturalHeight);
-        if (!source) { showError(t('Bitte einen Punkt innerhalb der überlagerten Pixelkarte wählen.')); return; }
+        if (!source) { showError(t('Bitte einen Punkt innerhalb der überlagerten Karte/Vorlage wählen.')); return; }
         capture.source = source; capture.mapSource = e.latlng; capture.fromOverlay = true; capture.phase = 'target';
         bindText(ui.notice, () => ''); updateCapture(); renderPoints();
         return;
@@ -532,6 +524,8 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         ids.add(p.id);
       }
       const a = data.alignment, v = data.view;
+      // Retired providers in saved projects use the current reference map.
+      if (v && ['esriStreet', 'esriTopo'].includes(v.basemap)) v.basemap = 'reference';
       if (!a || !ll(a.center) || !finite(a.halfWidth) || a.halfWidth <= 0 || !finite(a.rotation) || Math.abs(a.rotation) > 180) throw new Error(t('Ungültige Ausrichtung.'));
       const method = data.version >= 3 ? a.method : 'projection';
       if (!['projection','projection+tps'].includes(method)) throw new Error(t('Unbekannte Transformationsmethode.'));
@@ -580,11 +574,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
     els.basemap.addEventListener('change', () => {
       if (activeBasemap) map.removeLayer(activeBasemap);
       activeBasemap = basemaps[els.basemap.value].addTo(map);
-      if (els.basemap.value === 'osm' && location.protocol === 'file:') {
-        updateStatus(t('Hinweis: Der OSM-Standardserver kann beim direkten Öffnen dieser Datei HTTP 403 liefern. Nimm dann eine der Esri-Basiskarten.'));
-      } else {
-        updateStatus();
-      }
+      updateStatus();
     });
 
     els.file.addEventListener('change', async () => {
@@ -666,7 +656,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       },
       getBasemapRaster: () => createBasemapRaster(map, activeBasemap),
       getOriginalRaster() {
-        if (!image || !fitted) throw new Error(t('Bitte zuerst eine Pixelkarte einpassen.'));
+        if (!image || !fitted) throw new Error(t('Bitte zuerst eine Karte/Vorlage einpassen.'));
         if (originalRasterImage !== image) {
           const canvas = document.createElement('canvas');
           canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;

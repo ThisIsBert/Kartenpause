@@ -184,7 +184,7 @@ export function createWand({ map, renderer, getOriginalRaster, getBasemapRaster,
         };
         const pixel = point => {
           const p = source.latLngToPixel(unproject(point), .5);
-          if (!p) throw new Error(source.basemap ? t('Die Fläche liegt teilweise außerhalb des Kartenausschnitts. Bitte die Karte passend ausrichten oder herauszoomen und die Fläche erneut öffnen.') : t('Die Fläche liegt teilweise außerhalb der Pixelkarte oder ist nicht rückprojizierbar. Bitte den Randabschnitt-Modus verwenden.'));
+          if (!p) throw new Error(source.basemap ? t('Die Fläche liegt teilweise außerhalb des Kartenausschnitts. Bitte die Karte passend ausrichten oder herauszoomen und die Fläche erneut öffnen.') : t('Die Fläche liegt teilweise außerhalb der Karte/Vorlage oder ist nicht rückprojizierbar. Bitte den Randabschnitt-Modus verwenden.'));
           return p;
         };
         const converted = [];
@@ -228,7 +228,7 @@ export function createWand({ map, renderer, getOriginalRaster, getBasemapRaster,
       if (!enabled || busy || painting()) return;
       try {
         ensureSource(); const seed = source.latLngToPixel(ll);
-        if (!seed) { status(source.basemap ? t('Bitte innerhalb des beim ersten Klick erfassten Kartenausschnitts klicken. Für einen neuen Ausschnitt die Auswahl abschließen oder abbrechen.') : t('Bitte innerhalb der Pixelkarte klicken.')); return; }
+        if (!seed) { status(source.basemap ? t('Bitte innerhalb des beim ersten Klick erfassten Kartenausschnitts klicken. Für einen neuen Ausschnitt die Auswahl abschließen oder abbrechen.') : t('Bitte innerhalb der Karte/Vorlage klicken.')); return; }
         const operation = { type: 'select', seed, mode: el('wandMode').value, tolerance: Number(el('wandTolerance').value), contiguous: el('wandContiguous').checked,
           algorithm: el('wandAlgorithm').value, debug: window.kartenpauseWandDebugEnabled === true };
         compute(operation);

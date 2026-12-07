@@ -45,7 +45,7 @@ export function findMagneticPath({ raster, start, end, radius = 32, color = null
   if (![...start, ...end, radius, tolerance, fidelity, maxGap].every(Number.isFinite) || radius <= 0 || tolerance <= 0 || maxGap < 0 || maxGap > 64) throw new Error(t('Ungültiger Suchbereich.'));
   const faithfulness = Math.max(0, Math.min(100, fidelity)) / 100;
   const a = start.map(Math.round), b = end.map(Math.round);
-  if ([a, b].some(p => p[0] < 0 || p[1] < 0 || p[0] >= width || p[1] >= height)) throw new Error(t('Anker liegt außerhalb der Pixelkarte.'));
+  if ([a, b].some(p => p[0] < 0 || p[1] < 0 || p[0] >= width || p[1] >= height)) throw new Error(t('Anker liegt außerhalb der Karte/Vorlage.'));
   if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 2) throw new Error(t('Bitte den nächsten Anker etwas weiter entfernt setzen.'));
   const dx = b[0] - a[0], dy = b[1] - a[1], lengthSquared = dx * dx + dy * dy;
   const evidence = new Float32Array(n).fill(-1), costs = new Float32Array(n).fill(-1);

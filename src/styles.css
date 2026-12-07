@@ -252,5 +252,9 @@ select:focus-visible, #sidebarResize:focus-visible { outline: 3px solid #287ac7;
 .settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .settings-heading h1 { margin: 0; }
 .settings-section { margin-top: 24px; }
+.settings-section input[type="color"] { width: 52px; height: 34px; padding: 2px; border: 1px solid #b8c9c4; border-radius: 5px; background: white; cursor: pointer; }
+#settingsDialog { max-height: calc(100vh - 48px); overflow-y: auto; }
+.drawing-selected-primary { filter: drop-shadow(0 0 2px #ce4b13); }
+.drawing-selected-secondary { filter: drop-shadow(0 0 2px #287ac7); }
 .settings-section > label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
 #languageSelect { border: 1px solid #b8c9c4; border-radius: 5px; background: white; color: inherit; }

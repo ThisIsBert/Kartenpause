@@ -2,6 +2,7 @@ import { bindAttribute, bindText, t, tr, untranslated } from '../i18n.js';
 import L from 'leaflet';
 import { createElement, Eye, EyeOff, Trash2 } from 'lucide';
 import { curveLayer } from './curve-layer.js';
+import { getAppearance } from './appearance.js';
 import { isClosed, isCurved, hasCurves, minimumPoints, sampledPoints, edgePoint, splitEdge, removeVertex, sampledRings, toFeature, polygonParts, objectRings, geometryLeaves, ringEntries } from './geometry.js';
 import { materializeControls, vertexControls, controlsAligned, moveControl, alignControls } from './bezier-handles.js';
 import { createMagneticTool, densifyPixels } from './magnetic.js';
@@ -29,7 +30,7 @@ export function createDrawingEditor({ map, sourceMap, canEnter, onModeChange, on
   const controlRenderer = L.svg({ pane: 'drawingControls' });
   let drawingView = null, displayedTool = null;
   let geodata = null;
-  const toolLabels = { select: 'Auswahl', point: 'Punkt', line: 'Linie', polygon: 'Polygon', curve: 'Kurve', curvePolygon: 'Kurvenfläche', magnetic: 'Magnetisch zeichnen', wand: 'Zauberstab', section: 'Randabschnitt ersetzen', files: 'Import / Export' };
+  const toolLabels = { select: 'Auswahl', point: 'Punkt', line: 'Linie', polygon: 'Polygon', curve: 'Kurve', curvePolygon: 'Kurvenfläche', magnetic: 'Magnetisch zeichnen', wand: 'Zauberstab', section: 'Randabschnitt ersetzen', files: 'Zeichnung abspeichern oder öffnen' };
   let active = false, tool = 'select', objects = [], selectedIds = [], vertexIndex = null, draft = null;
   let undo = [], redo = [], layers = new Map();
   const hiddenIds = new Set();
@@ -252,7 +253,7 @@ export function createDrawingEditor({ map, sourceMap, canEnter, onModeChange, on
     bindAttribute(el('undoDrawing'), 'title', () => (draft ? t('Letzten Punkt zurück') : magnetic.hasDraft ? t('Letzten Abschnitt zurück') : wand.hasDraft ? t('Letzte Auswahländerung zurück') : t('Rückgängig')) + t(' (Strg+Z)'));
     bindText(el('drawingHelp'), () => tool === 'files' ? t('Lade vorhandene Objekte oder speichere deine Zeichnung für die Weiterarbeit.') : tool === 'select'
       ? t('Objekt anklicken; mit Strg/⌘ oder Umschalt weitere auswählen. Stützpunkte ziehen; + fügt einen Punkt hinzu. Stützpunkt anklicken und mit Entf löschen.') + (object && hasCurves(object) ? t(' Runde Bézier-Anfasser formen die Kurve. Alt/Option beim Ziehen entkoppelt sie für Ecken; Umschalt rastet den Winkel in 45°-Schritten ein.') : '')
-      : tool === 'magnetic' ? t('Enter übernimmt die Vorschau. Ohne Vorschau schließt „Fertig“ die Linie ab. „Polygon schließen“ übernimmt die Vorschau und schließt die Fläche automatisch. Esc bricht die Zeichnung ab.')
+      : tool === 'magnetic' ? t('Klicken oder Enter übernimmt die Vorschau. „Fertig“ schließt die bestätigte Linie ab. „Polygon schließen“ übernimmt die Vorschau und schließt die Fläche automatisch. Esc bricht die Zeichnung ab.')
       : tool === 'wand' ? t('Farbfläche auswählen und bei Bedarf mit dem Pinsel korrigieren. Fertig übernimmt die Umrisse, Esc verwirft die Auswahl.')
       : tool === 'point' ? t('Auf die Karte klicken, um einen Punkt zu setzen.')
         : tr`Stützpunkte durch Klicken setzen. ${isClosed(tool) ? t('Mindestens drei') : t('Mindestens zwei')} Punkte. Mit Enter oder „Fertig“ abschließen, Esc bricht ab.` + (isCurved(tool) ? t(' Anschließend die Kurve mit den runden Bézier-Anfassern formen.') : ''));
@@ -370,10 +371,15 @@ export function createDrawingEditor({ map, sourceMap, canEnter, onModeChange, on
 
   function drawShape(object, temporary = false) {
 
-    const style = { renderer, color: object.id === selectedIds[0] ? '#ce4b13' : selectedIds.includes(object.id) ? '#287ac7' : '#176c65', weight: 3,
-      fillOpacity: .16, bubblingMouseEvents: false, interactive: active && !temporary,
-      dashArray: temporary ? '6 6' : undefined };
+    const appearance = getAppearance();
     const leafLayer = part => {
+      const closed = isClosed(part.kind), point = part.kind === 'point';
+      const color = point ? (object.id === selectedIds[0] ? '#ce4b13' : selectedIds.includes(object.id) ? '#287ac7' : '#176c65')
+        : closed ? appearance.areaColor : appearance.lineColor;
+      const style = { renderer, color, fillColor: color, weight: closed || point ? 3 : appearance.lineWidth,
+        fillOpacity: .16, bubblingMouseEvents: false, interactive: active && !temporary,
+        className: !temporary && !point && selectedIds.includes(object.id) ? (object.id === selectedIds[0] ? 'drawing-selected-primary' : 'drawing-selected-secondary') : '',
+        dashArray: temporary ? '6 6' : undefined };
       const curved=curveLayer(part,unproject,style); if(curved)return curved;
       const points = sampledPoints(part).map(unproject);
       return part.kind === 'point' ? L.circleMarker(points[0], { ...style, radius: 7, fillOpacity: 1 })
@@ -544,6 +550,11 @@ export function createDrawingEditor({ map, sourceMap, canEnter, onModeChange, on
     }
     renderPolygonIssues(); updateUI();
   }
+  let appearanceFrame = 0;
+  document.addEventListener('drawingappearancechange', () => {
+    if (appearanceFrame) return;
+    appearanceFrame = requestAnimationFrame(() => { appearanceFrame = 0; render(); });
+  });
 
   function setMode(value) {
     if (geodata?.active && !geodata.canLeave()) return;

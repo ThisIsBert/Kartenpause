@@ -449,27 +449,18 @@ test('Magnetisch: Originalpixel, Pipette, Vorschau, Zwischenanker und Export', a
   await map.click({ position: { x: middle, y } });
   await expect(page.locator('#magneticColor')).toContainText('#111111');
   await expect(page.locator('#cancelDrawing')).toBeDisabled();
-  // Color and path must still come from original pixels at opacity zero.
+  // Hover previews original pixels even at opacity zero; clicks commit sections.
   await page.locator('#opacity').fill('0');
+  await expect(page.locator('#magneticAccept, #magneticReject')).toHaveCount(0);
   await map.click({ position: { x: left + 12, y } });
-  await map.click({ position: { x: right - 12, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await expect(page.locator('#drawingObjects .drawing-object-select')).toHaveCount(0);
+  await map.hover({ position: { x: middle, y } });
+  await expect(page.locator('#magneticStatus')).toContainText('Vorschau folgt');
   await expect(page.locator('#finishDrawing')).toBeDisabled();
-  // Replace the endpoint with a closer intermediate anchor without committing.
   await map.click({ position: { x: middle, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await page.locator('#magneticReject').click();
-  await expect(page.locator('#magneticAccept')).toBeDisabled();
-  await map.click({ position: { x: middle, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await page.locator('#magneticAccept').click();
   await expect(page.locator('#finishDrawing')).toBeEnabled();
   await page.locator('#leaveDrawing').click();
   await expect(page.locator('#drawingSidebar')).toBeVisible();
   await map.click({ position: { x: right - 12, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await page.keyboard.press('Enter');
   await expect(page.locator('#finishDrawing')).toBeEnabled();
   await page.locator('#finishDrawing').click();
   await expect(page.locator('#drawingObjects .drawing-object-select')).toHaveCount(1);
@@ -505,17 +496,20 @@ test(`Magnetisch: Polygon direkt schließen mit ${points} Stützpunkten ${pendin
   await expect(page.locator('#magneticClose')).toBeDisabled();
   const corners = [[right - 1, top + 1], [right - 1, bottom - 1], [left + 1, bottom - 1]].slice(0, points - 1);
   for (const [i, [x, y]] of corners.entries()) {
-    await map.click({ position: { x, y } });
-    await expect(page.locator('#magneticAccept')).toBeEnabled();
+    if (pending && i === corners.length - 1) {
+      await map.hover({ position: { x, y } });
+      await expect(page.locator('#magneticStatus')).toContainText('Vorschau folgt');
+      await page.keyboard.press('Enter');
+    } else await map.click({ position: { x, y } });
+    await expect(page.locator('#finishDrawing')).toBeEnabled();
     if (i === 0) await expect(page.locator('#magneticClose')).toBeDisabled();
-    if (!pending || i < corners.length - 1) await page.locator('#magneticAccept').click();
   }
   await expect(page.locator('#magneticClose')).toBeEnabled();
   await expect(page.locator('#drawingObjects .drawing-object-select')).toHaveCount(0);
   if (pending) await page.screenshot({ path: `output/playwright/magnetic-preview-${source}-${points}.png`, fullPage: true });
   await page.locator('#magneticClose').click();
   await expect(page.locator('#drawingObjects .drawing-object-select')).toHaveCount(1);
-  await expect(page.locator('#magneticAccept')).toBeDisabled();
+  await expect(page.locator('#magneticAccept, #magneticReject')).toHaveCount(0);
   const feature = await copiedFeature(page, context);
   expect(feature.geometry.type).toBe('Polygon');
   const ring = feature.geometry.coordinates[0];
@@ -530,27 +524,23 @@ test(`Magnetisch: Polygon direkt schließen mit ${points} Stützpunkten ${pendin
 });
 }
 
-test('Magnetisch: Weiterklicken übernimmt, Zurückklicken korrigiert', async ({ page, context }) => {
+test('Magnetisch: Hover zeigt Vorschau, Klick bestaetigt', async ({ page, context }) => {
   await openApp(page); await loadSyntheticProject(page, false, 'line');
   await page.locator('#enterDrawing').click();
   const map = page.locator('#map');
   await expect.poll(async () => Math.round((await map.boundingBox()).width)).toBe(1014);
   const { left, right, top, bottom } = await darkRasterBounds(page), y = (top + bottom) / 2, span = right - left;
   await page.locator('[data-tool="magnetic"]').click();
+  await page.locator('#magneticSource').selectOption('raster');
   await map.click({ position: { x: left + 8, y } });
-  await map.click({ position: { x: left + span * .45, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await map.click({ position: { x: left + span * .25, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await page.locator('#magneticReject').click();
+  await map.hover({ position: { x: left + span * .45, y } });
+  await expect(page.locator('#magneticStatus')).toContainText('Vorschau folgt');
   await expect(page.locator('#finishDrawing')).toBeDisabled();
   await map.click({ position: { x: left + span * .45, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await map.click({ position: { x: right - 8, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  // Reject only the new segment: the preceding one was accepted by that click.
-  await page.locator('#magneticReject').click();
   await expect(page.locator('#finishDrawing')).toBeEnabled();
+  await map.hover({ position: { x: right - 8, y } });
+  await expect(page.locator('#magneticStatus')).toContainText('Vorschau folgt');
+  // Leaving the map discards only the unconfirmed hover endpoint.
   await page.locator('#finishDrawing').click();
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.locator('#copyDrawing').click();
@@ -593,8 +583,8 @@ test('Magnetisch: zwei Pipettenfarben erkennen eine reine Flächengrenze', async
   await page.screenshot({ path: 'output/playwright/magnetic-boundary-colors.png' });
   await map.click({ position: { x: center.x, y: center.y - 60 } });
   await map.click({ position: { x: center.x, y: center.y + 60 } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await page.locator('#magneticAccept').click(); await page.locator('#finishDrawing').click();
+  await expect(page.locator('#drawingSidebar')).toHaveAttribute('aria-busy', 'false');
+  await page.locator('#finishDrawing').click();
   await context.grantPermissions(['clipboard-read', 'clipboard-write']); await page.locator('#copyDrawing').click();
   const feature = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
   expect(feature.geometry.coordinates.every(p => Math.abs(p[0] - 10) < .15)).toBe(true);
@@ -656,9 +646,9 @@ test('Intelligenter Zauberstab: Basiskarte ohne Pixelvorlage, präzises Abziehen
     ctx.fillStyle = '#dc9bab'; ctx.fillRect(125, 95, 3, 60);
     return canvas.toDataURL().split(',')[1];
   });
-  await page.route('https://server.arcgisonline.com/**', route => route.fulfill({ contentType: 'image/png', body: Buffer.from(tile, 'base64') }));
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/png', body: Buffer.from(tile, 'base64') }));
   await page.goto('/');
-  await page.locator('#basemap').selectOption('esriStreet');
+  await page.locator('#basemap').selectOption('osm');
   await expect(page.locator('#drawingSidebar')).toBeVisible();
   const map = page.locator('#map');
   await expect.poll(async () => Math.round((await map.boundingBox()).width)).toBe(1014);
@@ -672,7 +662,7 @@ test('Intelligenter Zauberstab: Basiskarte ohne Pixelvorlage, präzises Abziehen
     }
   }
   expect(chosen).toBeTruthy();
-  const [, zoom, tileY, tileX] = chosen.url.match(/\/tile\/(\d+)\/(\d+)\/(\d+)/).map(Number);
+  const [, zoom, tileX, tileY] = chosen.url.match(/\/(\d+)\/(\d+)\/(\d+)\.png/).map(Number);
   await page.locator('[data-tool="wand"]').click();
   await page.locator('#wandSource').selectOption('basemap');
   await page.locator('#wandAlgorithm').selectOption('intelligent');
@@ -710,7 +700,7 @@ test('Intelligenter Zauberstab: Basiskarte ohne Pixelvorlage, präzises Abziehen
   await expect(page.locator('#wandSource')).toBeEnabled();
   await page.locator('#wandSource').selectOption('raster');
   await map.click({ position: { x: 400, y: 350 } });
-  await expect(page.locator('#wandStatus')).toContainText('Bitte zuerst eine Pixelkarte einpassen');
+  await expect(page.locator('#wandStatus')).toContainText('Bitte zuerst eine Karte/Vorlage einpassen');
   expect(errors).toEqual([]);
 });
 
@@ -1020,8 +1010,8 @@ test('GeoJSON: Datei und Zwischenablage, Bearbeiten und exaktes Folgen eines Pol
   await page.waitForTimeout(400);
   const box = await outline.boundingBox();
   for (const t of [.15, .5, .85]) await page.mouse.click(box.x + box.width * t, box.y);
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
-  await page.locator('#magneticAccept').click();
+  await expect(page.locator('#drawingSidebar')).toHaveAttribute('aria-busy', 'false');
+
   await page.locator('#finishDrawing').click();
   const line = await copiedFeature(page, context);
   expect(line.geometry.type).toBe('LineString');
@@ -1165,15 +1155,13 @@ test('Weiterbearbeiten: innerhalb eines Ersatzabschnitts magnetisch und manuell 
   await expect(page.locator('#sectionOther')).toHaveCount(0);
   await page.locator('#sectionMethod').selectOption('magnetic');
   await map.click({ position: { x: left + width * .4, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
+  await expect(page.locator('#sectionConnect')).toBeEnabled();
   await page.locator('#sectionMethod').selectOption('manual');
-  await expect(page.locator('#sectionMethod')).toHaveValue('magnetic');
-  await page.locator('#magneticAccept').click();
-  await page.locator('#sectionMethod').selectOption('manual');
+  await expect(page.locator('#sectionMethod')).toHaveValue('manual');
   await map.click({ position: { x: left + width * .6, y } });
   await page.locator('#sectionMethod').selectOption('magnetic');
   await map.click({ position: { x: left + width * .75, y } });
-  await expect(page.locator('#magneticAccept')).toBeEnabled();
+  await expect(page.locator('#drawingSidebar')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('#sectionConnect')).toBeEnabled();
   await page.locator('#sectionConnect').click();
   await expect(page.locator('#sectionApply')).toBeEnabled();
@@ -1212,7 +1200,7 @@ test('GeoJSON: Fluss als ein Objekt, Punktgruppen und Sammlungen bleiben bearbei
   const first = await paths.nth(0).boundingBox(), second = await paths.nth(1).boundingBox();
   await page.mouse.click(first.x + first.width * .2, first.y + first.height);
   await page.mouse.click(second.x + second.width * .9, second.y + second.height * .15);
-  await page.locator('#magneticAccept').click(); await page.locator('#finishDrawing').click();
+  await page.locator('#finishDrawing').click();
   const traced = await copiedFeature(page, context);
   expect(traced.geometry.coordinates.some(p => Math.abs(p[0] - .5) < 1e-10 && Math.abs(p[1] - .5) < 1e-10)).toBe(true);
   const group = { type: 'GeometryCollection', geometries: [{ type: 'MultiPoint', coordinates: [[-.2, 0], [1.2, 1]] }, river.geometry,
@@ -1240,7 +1228,7 @@ test('GeoJSON: Magnet zeichnet ohne nahe Kanten gerade und setzt mit jedem Klick
   await page.locator('[data-tool="magnetic"]').click();
   await page.locator('#magneticSource').selectOption('polygon');
   for (const [x, y] of [[300, 300], [500, 300], [400, 450]]) await page.locator('#map').click({ position: { x, y } });
-  await page.locator('#magneticAccept').click(); await page.locator('#finishDrawing').click();
+  await page.locator('#finishDrawing').click();
   const line = await copiedFeature(page, context);
   expect(line.geometry.type).toBe('LineString');
   expect(line.geometry.coordinates).toHaveLength(3);
@@ -1452,4 +1440,65 @@ test('Kurvenerhalt: SVG-Kurve, kompakte Kombination, Bearbeiten und GeoJSON-Wied
   await expect(page.locator('.drawing-vertex')).toHaveCount(count+1);await expect(page.locator('#map .leaflet-drawingShapes-pane path').first()).toHaveAttribute('d',/C/);
   expect((await copiedFeature(page,context)).properties.curveDefinition.version).toBe(1);
   await page.screenshot({path:'output/playwright/curve-preserved.png',fullPage:true});expect(errors).toEqual([]);
+});
+
+
+test('Basemaps: only OSM options remain and retired project maps migrate', async ({ page }) => {
+  const requests = [];
+  page.on('request', request => { if (/arcgisonline|arcgis\.com/i.test(request.url())) requests.push(request.url()); });
+  await openApp(page);
+  await expect(page.locator('#basemap option')).toHaveCount(2);
+  expect(await page.locator('#basemap option').evaluateAll(options => options.map(o => o.value))).toEqual(['reference', 'osm']);
+  // The legacy fixture deliberately retains its retired provider identifier.
+  await loadSyntheticProject(page);
+  await expect(page.locator('#pointList tr')).toHaveCount(5);
+  await expect(page.locator('#basemap')).toHaveValue('reference');
+  expect(requests).toEqual([]);
+});
+
+test('Drawing appearance: global settings update existing and new geometry, persist and reset', async ({ page }) => {
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  const data = { type: 'Feature', properties: {}, geometry: { type: 'GeometryCollection', geometries: [
+    { type: 'LineString', coordinates: [[0, 0], [1, 1]] },
+    { type: 'Polygon', coordinates: [[[2, 0], [3, 0], [3, 1], [2, 0]]] }
+  ] } };
+  await page.locator('#importDrawingFile').setInputFiles({ name: 'styles.geojson', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
+  const paths = page.locator('#map .leaflet-drawingShapes-pane path');
+  await expect(paths).toHaveCount(2);
+  await page.locator('#openSettings').click();
+  await page.locator('#drawingLineWidth').fill('7');
+  await page.locator('#drawingLineWidth').dispatchEvent('input');
+  await page.locator('#drawingLineColor').fill('#cc2244');
+  await page.locator('#drawingAreaColor').fill('#2244cc');
+  await expect(paths.nth(0)).toHaveAttribute('stroke', '#cc2244');
+  await expect(paths.nth(0)).toHaveAttribute('stroke-width', '7');
+  await expect(paths.nth(1)).toHaveAttribute('fill', '#2244cc');
+  await expect(paths.nth(1)).toHaveAttribute('stroke', '#2244cc');
+  await expect(paths.nth(1)).toHaveAttribute('stroke-width', '3');
+  await page.locator('#settingsDialog button[value="close"]').click();
+  await page.locator('[data-tool="line"]').click();
+  await page.locator('#map').click({ position: { x: 300, y: 300 } });
+  await page.locator('#map').click({ position: { x: 500, y: 300 } });
+  await page.keyboard.press('Enter');
+  await expect(paths).toHaveCount(3);
+  await expect(paths.last()).toHaveAttribute('stroke', '#cc2244');
+  await expect(paths.last()).toHaveAttribute('stroke-width', '7');
+  await page.locator('#openSettings').click();
+  await page.locator('#resetDrawingAppearance').click();
+  await expect(page.locator('#settingsDialog')).toBeVisible();
+  for (const path of await paths.all()) {
+    await expect(path).toHaveAttribute('stroke', '#176c65');
+    await expect(path).toHaveAttribute('stroke-width', '3');
+  }
+  await expect(paths.nth(1)).toHaveAttribute('fill', '#176c65');
+  await page.locator('#drawingLineColor').fill('#cc2244');
+  await page.reload();
+  await page.locator('#openSettings').click();
+  await expect(page.locator('#drawingLineColor')).toHaveValue('#cc2244');
+  await page.locator('#resetDrawingAppearance').click();
+  await page.reload();
+  await page.locator('#openSettings').click();
+  await expect(page.locator('#drawingLineColor')).toHaveValue('#176c65');
+  expect(errors).toEqual([]);
 });

@@ -2,7 +2,7 @@ import { bindText, t, tr } from '../i18n.js';
 import L from 'leaflet';
 import { setBusy } from './busy.js';
 import { cropSearch } from './magnetic-path.js';
-import { continuesSegment } from './magnetic-click.js';
+import { getAppearance } from './appearance.js';
 import { removeSpurs } from './path-cleanup.js';
 import { polygonHit, edgePath } from './polygon-follow.js';
 import { createBasemapCoordinates } from './basemap-source.js';
@@ -22,6 +22,46 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
   let enabled = false, source = null, anchors = [], segments = [], preview = null, worker = null, target = null;
   let picking = false, color = null, generation = 0, closing = false, moveFrame = 0, mouse = null;
   let color2 = null;
+  let hoverTimer = 0, hoverPoint = null, committing = false, hoverPreview = false;
+  function clearHover() {
+    clearTimeout(hoverTimer); hoverTimer = 0; hoverPoint = null;
+  }
+  function leave() {
+    clearHover(); hideLoupe();
+    if (hoverPreview && !committing) {
+      stopSearch(); preview = null; target = null; hoverPreview = false; changed();
+    }
+  }
+  function scheduleHover() {
+    if (hoverTimer || !hoverPoint) return;
+    hoverTimer = setTimeout(() => {
+      hoverTimer = 0;
+      if (!enabled || picking || mapMoving || committing || !anchors.length) { clearHover(); return; }
+      if (worker) { scheduleHover(); return; }
+      const ll = hoverPoint; hoverPoint = null;
+      try {
+        ensureSource();
+        let point;
+        if (source.vector) point = snap(ll);
+        else {
+          const raster = currentRaster(), pixel = raster.latLngToPixel(ll);
+          if (!pixel) { leave(); return; }
+          const rounded = pixel.map(Math.round);
+          if (raster.raster.data[(rounded[1] * raster.raster.width + rounded[0]) * 4 + 3] < 128) { leave(); return; }
+          point = source.basemap ? source.latLngToPixel(raster.pixelToLatLng(rounded)) : rounded;
+        }
+        const previous = target || anchors.at(-1);
+        if (map.latLngToContainerPoint(source.pixelToLatLng(previous)).distanceTo(map.latLngToContainerPoint(source.pixelToLatLng(point))) < 3) return;
+        request(point, false, false, true);
+      } catch { /* Hover outside an available source is harmless. */ }
+    }, 80);
+  }
+  function commitPoint(point) {
+    clearHover();
+    if (committing) return;
+    if (preview && target && target.every((v, i) => Math.abs(v - point[i]) < 1e-7)) accept();
+    else request(point, false, true);
+  }
   const boundaryMode = () => el('magneticColorMode').value === 'boundary';
   const loupe = document.createElement('canvas');
   loupe.id = 'magneticLoupe'; loupe.width = 104; loupe.height = 104; loupe.hidden = true;
@@ -30,15 +70,15 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
   function hideLoupe() {
     cancelAnimationFrame(moveFrame); moveFrame = 0; mouse = null; loupe.hidden = true;
   }
-  map.getContainer().addEventListener('mouseleave', hideLoupe);
-  window.addEventListener('blur', hideLoupe);
-  document.addEventListener('scroll', hideLoupe, true);
+  map.getContainer().addEventListener('mouseleave', leave);
+  window.addEventListener('blur', leave);
+  document.addEventListener('scroll', leave, true);
   let segmentHandler = null;
   let mapMoving = false, basemapRaster = null, basemapDirty = true;
   const basemapMode = () => el('magneticSource').value === 'basemap';
   const pixelUnit = () => basemapMode() ? t('Kartenpixel') : t('Originalpixel');
-  const outsideMessage = () => basemapMode() ? t('Außerhalb des aktuellen Kartenausschnitts. Bitte die Karte verschieben oder herauszoomen.') : t('Außerhalb der Pixelkarte');
-  map.on('movestart zoomstart', () => { mapMoving = true; hideLoupe(); });
+  const outsideMessage = () => basemapMode() ? t('Außerhalb des aktuellen Kartenausschnitts. Bitte die Karte verschieben oder herauszoomen.') : t('Außerhalb der Karte/Vorlage');
+  map.on('movestart zoomstart', () => { mapMoving = true; leave(); });
   map.on('moveend zoomend resize', () => {
     mapMoving = false;
     basemapDirty = true;
@@ -62,14 +102,15 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
     group.clearLayers();
     if (!enabled || !source) return;
     const line = (points, color, dashArray) => L.polyline((source.vector || source.basemap ? points : densifyPixels(points)).map(source.pixelToLatLng), {
-      renderer, color, weight: 3, dashArray, interactive: false
+      renderer, color, weight: getAppearance().lineWidth, dashArray, interactive: false
     }).addTo(group);
-    if (segments.length) line(path(), '#176c65');
+    if (segments.length) line(path(), getAppearance().lineColor);
     if (preview) line(preview, '#df6e12', '5 5');
     for (const anchor of anchors) L.circleMarker(source.pixelToLatLng(anchor), { renderer, color: '#fff', fillColor: '#176c65', fillOpacity: 1, weight: 1, radius: 4, interactive: false }).addTo(group);
     if (target) L.circleMarker(source.pixelToLatLng(target), { renderer, color: '#df6e12', fillOpacity: .4, weight: 1, radius: 5, interactive: false }).addTo(group);
   }
   const canClose = () => anchors.length + (preview ? 1 : 0) >= 3 && !worker && !picking;
+  document.addEventListener('drawingappearancechange', paint);
   function changed() {
     el('magneticRasterSettings').hidden = vectorMode();
     el('basemapFollowHelp').hidden = !basemapMode();
@@ -78,8 +119,6 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
     bindText(el('magneticGapValue'), () => Number(el('magneticGap').value) ? el('magneticGap').value + ' ' + pixelUnit() : t('Aus'));
     el('polygonFollowHelp').hidden = !vectorMode();
     el('magneticSource').disabled = anchors.length > (segmentHandler ? 1 : 0) || !!preview || !!worker;
-    el('magneticAccept').disabled = !preview || !!worker || picking;
-    el('magneticReject').disabled = !target && !preview && !worker;
     el('magneticClose').disabled = !canClose();
     el('magneticPick').setAttribute('aria-pressed', String(picking === 1));
     el('magneticPick2').setAttribute('aria-pressed', String(picking === 2));
@@ -95,9 +134,9 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
     if (!enabled || !picking || vectorMode()) hideLoupe();
     paint(); onState();
   }
-  function stopSearch() { generation++; worker?.terminate(); worker = null; setBusy('magnetic', false); }
+  function stopSearch() { committing = false; generation++; worker?.terminate(); worker = null; setBusy('magnetic', false); }
   function reset() {
-    stopSearch(); anchors = []; segments = []; preview = null; target = null; closing = false; picking = false;
+    clearHover(); hoverPreview = false; stopSearch(); anchors = []; segments = []; preview = null; target = null; closing = false; picking = false;
     if (source?.basemap) source = null;
     basemapRaster = null; basemapDirty = true;
     status(''); changed();
@@ -117,13 +156,13 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
     return source;
   }
   const currentRaster = () => source.basemap ? basemapRaster : source;
-  function request(end, close = false, autoAccept = false) {
-    stopSearch(); preview = null; target = end; closing = close;
+  function request(end, close = false, autoAccept = false, hover = false) {
+    stopSearch(); committing = autoAccept; hoverPreview = hover; preview = null; target = end; closing = close;
     try {
       ensureSource();
       if (source.vector) {
         preview = edgePath(getObjects(), anchors.at(-1), end, screen);
-        status(close ? t('Schließstrecke ermittelt. Polygon wird übernommen.') : t('Kantenverlauf als Vorschau. Weiterklicken setzt fort; Alt korrigiert. Ohne passende Kante wird gerade verbunden.'));
+        status(close ? t('Schließstrecke ermittelt. Polygon wird übernommen.') : t('Vorschau folgt dem Mauszeiger. Klicken übernimmt den Abschnitt.'));
         if (autoAccept) accept();
         changed(); return;
       }
@@ -134,7 +173,7 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
       const crop = cropSearch(rasterSource.raster, start, finish, Number(el('magneticRadius').value));
       const requestId = generation;
       worker = new Worker(new URL('./magnetic-worker.js', import.meta.url), { type: 'module' });
-      setBusy('magnetic', true);
+      setBusy('magnetic', !hover);
       worker.onmessage = ({ data }) => {
         if (requestId !== generation) return;
         worker.terminate(); worker = null;
@@ -152,9 +191,10 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
             const detection = bridges
               ? tr`Lücken überbrückt: ${bridges}. Längste Unterbrechung: ${Math.ceil(longestGap - 1e-9)} ${pixelUnit()}. Bitte den Verlauf prüfen.`
               : t('Zusammenhängender Linienverlauf gefunden.');
-            return detection + ' ' + (close ? t('Schließstrecke ermittelt. Polygon wird übernommen.') : t('Weiterklicken übernimmt diesen Abschnitt. Ein Klick zurück in den Abschnitt korrigiert ihn. Alt: immer korrigieren; Umschalt: immer fortsetzen.'));
+            return detection + ' ' + (close ? t('Schließstrecke ermittelt. Polygon wird übernommen.') : t('Vorschau folgt dem Mauszeiger. Klicken übernimmt den Abschnitt.'));
           });
         }
+        committing = false;
         if (autoAccept && preview) accept();
         changed();
       };
@@ -174,6 +214,7 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
   }
   function accept() {
     if (!preview || worker || picking) return;
+    clearHover(); committing = false; hoverPreview = false;
     if (segmentHandler) {
       const pixels = preview, end = target;
       preview = null; target = null; anchors = [end]; segments = []; closing = false;
@@ -183,7 +224,7 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
     if (closing) complete(true);
     else { status(t('Abschnitt übernommen. Nächsten Anker setzen oder mit „Fertig“ die Linie abschließen.')); changed(); }
   }
-  function reject() { stopSearch(); preview = null; target = null; closing = false; status(t('Vorschau verworfen. Einen neuen Endanker oder einen näheren Zwischenanker setzen.')); changed(); }
+  function reject() { clearHover(); hoverPreview = false; stopSearch(); preview = null; target = null; closing = false; status(t('Vorschau verworfen. Einen neuen Endanker oder einen näheren Zwischenanker setzen.')); changed(); }
   function recompute() { if (target && anchors.length) request(target, closing, closing); else changed(); }
   el('magneticSource').onchange = () => {
     const previousSource = source;
@@ -202,8 +243,6 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
     }
     changed();
   };
-  el('magneticAccept').onclick = accept;
-  el('magneticReject').onclick = reject;
   el('magneticClose').onclick = () => {
     if (!canClose()) return;
     if (preview) accept();
@@ -234,7 +273,7 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
     toAnchor(ll, { autoAccept = false } = {}) {
       ensureSource(); const point = source.vector ? snap(ll, true) : source.latLngToPixel(ll, .5);
       if (!point) throw new Error(tr`${outsideMessage()}${t(' Bitte manuell verbinden.')}`);
-      if (segmentHandler && preview) accept();
+      clearHover();
       if (!anchors.length) return; // Accepting the preview may already have reached B.
       request(point, false, autoAccept);
     },
@@ -246,7 +285,7 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
       stopSearch(); anchors = [point]; segments = []; preview = null; target = null; closing = false; picking = false; changed();
     },
     get hasDraft() { return anchors.length > 0 || !!worker; },
-    get canFinish() { return segments.length > 0 && !preview && !worker && !target && !picking; },
+    get canFinish() { return segments.length > 0 && !committing && !picking; },
     get canUndo() { return anchors.length > 0; },
     setEnabled(value) {
       if (value === enabled) return;
@@ -262,12 +301,8 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
         ensureSource();
         if (source.vector) {
           const point = snap(ll);
-          if (!anchors.length) { anchors = [point]; status(t('Startpunkt gesetzt. Weiterklicken folgt nahen Kanten oder verbindet gerade.')); changed(); return; }
-          if (preview && !closing && !modifiers.altKey) {
-            if (segmentHandler) accept();
-            else { segments.push(preview); anchors.push(target); preview = null; target = null; }
-          }
-          request(point); return;
+          if (!anchors.length) { anchors = [point]; status(t('Startpunkt gesetzt. Maus bewegen für eine Vorschau, klicken zum Übernehmen.')); changed(); return; }
+          commitPoint(point); return;
         }
         const rasterSource = currentRaster();
         const pixel = rasterSource.latLngToPixel(ll);
@@ -280,17 +315,16 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
           picking = false; status(t('Farbe aufgenommen.')); recompute(); return;
         }
         const point = source.basemap ? source.latLngToPixel(rasterSource.pixelToLatLng(rounded)) : rounded;
-        if (!anchors.length) { anchors = [point]; status(t('Startanker gesetzt. Nun den nächsten Anker auf derselben Bildlinie anklicken.')); changed(); }
+        if (!anchors.length) { anchors = [point]; status(t('Startpunkt gesetzt. Maus bewegen für eine Vorschau, klicken zum Übernehmen.')); changed(); }
         else {
-          if (preview && !closing && !modifiers.altKey && (modifiers.shiftKey || continuesSegment(...[anchors.at(-1), target, point].map(p => source.basemap ? rasterSource.projectLatLng(source.pixelToLatLng(p)) : p)))) {
-            if (segmentHandler) accept();
-            else { segments.push(preview); anchors.push(target); preview = null; target = null; }
-          }
-          request(point);
+          commitPoint(point);
         }
       } catch (error) { status(error.message); }
     },
     move(ll, event) {
+      if (enabled && !picking && !mapMoving && anchors.length && !committing && !event?.buttons) {
+        hoverPoint = ll; scheduleHover(); return;
+      }
       if (!enabled || !picking || vectorMode() || mapMoving) { hideLoupe(); return; }
       const point = map.latLngToContainerPoint(ll), bounds = map.getContainer().getBoundingClientRect();
       mouse = { ll, x: event?.clientX ?? bounds.left + point.x, y: event?.clientY ?? bounds.top + point.y };
@@ -324,7 +358,7 @@ export function createMagneticTool({ map, renderer, getOriginalRaster, getBasema
       else { segments.pop(); anchors.pop(); if (!anchors.length && source?.basemap) source = null; status(t('Letzten Anker zurückgenommen.')); changed(); }
     },
     enter() { if (picking) return; if (preview) accept(); else if (segments.length && !worker && !target) complete(false); },
-    finish() { if (segments.length && !preview && !worker && !target && !picking) complete(false); },
+    finish() { if (segments.length && !committing && !picking) { clearHover(); stopSearch(); preview = null; target = null; complete(false); } },
     cancel: reset
   };
 }
