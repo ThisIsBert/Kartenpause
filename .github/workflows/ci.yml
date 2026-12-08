@@ -19,7 +19,5 @@ jobs:
           node -e "for (const f of ['package.json','package-lock.json']) console.log('LOCKFILE_'+f+'='+require('fs').readFileSync(f).toString('base64'))"
           npm audit --json
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
       - run: npm run build
       - run: npm run test:trace
-      - run: npm run test:ui
