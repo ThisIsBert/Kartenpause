@@ -14,7 +14,9 @@ import {
   Trash2,
   X, Check, Search, Pipette, CircleX, MousePointer2, MapPin, Slash, Pentagon, Spline, Circle, Magnet, WandSparkles, MapPinned, Undo2, Redo2, Settings
 } from 'lucide';
-import { GeoFit } from './geo/geo-fit.js';
+import { GeoFit, evaluate, predictor, invertMatrix, matrixFor } from './geo/geo-fit.js';
+import { fixedProjections } from './geo/projections.js';
+import { adaptiveMesh } from './geo/adaptive-mesh.js';
 import { ProjectionSearch } from './geo/projection-search.js';
 import { ThinPlateSpline } from './geo/thin-plate-spline.js';
 import './styles.css';
@@ -43,25 +45,8 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
     };
     let activeBasemap = basemaps.reference.addTo(map);
 
-    // CRS-Definitionen. 4326 und 3857 kennt Proj4js bereits.
-    const candidates = [
-      { code: 'EPSG:4326', label: t('Geografisch / Plate Carrée (EPSG:4326)') },
-      { code: 'EPSG:3857', label: 'Web Mercator (EPSG:3857)' },
-      { code: 'EPSG:3395', label: 'World Mercator (EPSG:3395)', def: '+proj=merc +lon_0=0 +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs' },
-      { code: 'EPSG:25832', label: 'ETRS89 / UTM 32N (EPSG:25832)', def: '+proj=utm +zone=32 +ellps=GRS80 +units=m +no_defs' },
-      { code: 'EPSG:25833', label: 'ETRS89 / UTM 33N (EPSG:25833)', def: '+proj=utm +zone=33 +ellps=GRS80 +units=m +no_defs' },
-      { code: 'EPSG:32632', label: 'WGS84 / UTM 32N (EPSG:32632)', def: '+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs' },
-      { code: 'EPSG:32633', label: 'WGS84 / UTM 33N (EPSG:32633)', def: '+proj=utm +zone=33 +datum=WGS84 +units=m +no_defs' },
-      { code: 'EPSG:3035', label: 'ETRS89 / LAEA Europe (EPSG:3035)', def: '+proj=laea +lat_0=52 +lon_0=10 +x_0=4321000 +y_0=3210000 +ellps=GRS80 +units=m +no_defs' },
-      { code: 'EPSG:3034', label: 'ETRS89 / LCC Europe (EPSG:3034)', def: '+proj=lcc +lat_0=52 +lon_0=10 +lat_1=35 +lat_2=65 +x_0=4000000 +y_0=2800000 +ellps=GRS80 +units=m +no_defs' },
-      { code: 'DHDN:GK3', label: t('DHDN / Gauß-Krüger Zone 3'), def: '+proj=tmerc +lat_0=0 +lon_0=9 +k=1 +x_0=3500000 +y_0=0 +ellps=bessel +towgs84=598.1,73.7,418.2,0.202,0.045,-2.455,6.7 +units=m +no_defs' },
-      { code: 'DHDN:GK4', label: t('DHDN / Gauß-Krüger Zone 4'), def: '+proj=tmerc +lat_0=0 +lon_0=12 +k=1 +x_0=4500000 +y_0=0 +ellps=bessel +towgs84=598.1,73.7,418.2,0.202,0.045,-2.455,6.7 +units=m +no_defs' },
-      { code: 'WORLD:ROBIN', label: 'Robinson', def: '+proj=robin +lon_0=0 +datum=WGS84 +units=m +no_defs' },
-      { code: 'WORLD:MOLL', label: 'Mollweide', def: '+proj=moll +lon_0=0 +datum=WGS84 +units=m +no_defs' },
-      { code: 'WORLD:EQEARTH', label: 'Equal Earth', def: '+proj=eqearth +lon_0=0 +datum=WGS84 +units=m +no_defs' }
-    ];
-    for (const c of candidates) if (c.def) proj4.defs(c.code, c.def);
-    const fixedCodes = candidates.map(c=>c.code);
+    const candidates = [...fixedProjections];
+    const fixedCodes = candidates.map(c => c.code);
 
     const els = {
       file: document.getElementById('file'), opacity: document.getElementById('opacity'), opacityValue: document.getElementById('opacityValue'),
@@ -73,10 +58,19 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
     let imageName = '';
     let imageData = '';
     let points = [], nextPointId = 1, capture = null, busy = false;
-    let fitted = false, alignmentDirty = false, imageLoadVersion = 0, searchCancelled = false, cancellable = false;
+    let fitted = false, alignmentDirty = false, imageLoadVersion = 0, cancelFit = null;
     let transformMode = 'projection', tpsCorrection = null;
     let currentCrsIndex = 3, rotation = 0, renderMesh = 20;
-    const ui = Object.fromEntries(['workspace','showSource','showResiduals','sourceFit','addPoint','cancelPoint','clearPoints','captureStatus','pointList','metrics','fitCrs','automationInfo','saveProject','loadProject','projectFile','notice','renderNote','alignmentLabel','cancelSearch'].map(id => [id, document.getElementById(id)]));
+    const ui = Object.fromEntries(['projectionChoice','workspace','showSource','showResiduals','sourceFit','addPoint','cancelPoint','clearPoints','captureStatus','pointList','metrics','fitCrs','automationInfo','saveProject','loadProject','projectFile','notice','renderNote','alignmentLabel','cancelSearch'].map(id => [id, document.getElementById(id)]));
+    const choices = [
+      ...fixedProjections,
+      ...Object.entries(ProjectionSearch.names).map(([family,label])=>({code:'CUSTOM:'+family,label,variable:true}))
+    ];
+    for (const {code,label,variable} of choices) {
+      const option = new Option('',code);
+      ui.projectionChoice.add(option);
+      bindText(option,()=>t(label)+(variable?t(' · variabel'):''));
+    }
     const sourceMap = L.map('sourceMap', {
       crs: L.CRS.Simple,
       minZoom: -8,
@@ -96,45 +90,11 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
 
     function currentCrs() { return candidates[currentCrsIndex]; }
 
-    function projectCenter(code = currentCrs().code) {
-      return proj4('EPSG:4326', code, [imageCenter.lng, imageCenter.lat]);
-    }
+    let geometry = null, diagnostics = null;
 
-    function sourceGeometry(code = currentCrs().code) {
-      if (!image || !fitted || !Number.isFinite(halfWidthSource)) return null;
-      const [cx, cy] = projectCenter(code);
-      const hw = halfWidthSource;
-      const aspect = image.naturalHeight / image.naturalWidth;
-      const hh = hw * aspect;
-      const rot = rotation * Math.PI / 180;
-      return { cx, cy, hw, hh, rot };
-    }
-
-    function rotatePoint(x, y, g) {
-      if (!g.rot) return [x, y];
-      const dx=x-g.cx, dy=y-g.cy, c=Math.cos(g.rot), sn=Math.sin(g.rot);
-      return [g.cx + dx*c - dy*sn, g.cy + dx*sn + dy*c];
-    }
-
-    function sourceToLatLng(x, y, code = currentCrs().code) {
-      const ll = proj4(code, 'EPSG:4326', [x, y]);
-      if (!Number.isFinite(ll[0]) || !Number.isFinite(ll[1]) || Math.abs(ll[1]) > 90) throw new Error(t('Ungültige Rücktransformation'));
-      return L.latLng(ll[1], ll[0]);
-    }
-
-    function projectionUvToLatLng(u, v, g, code = currentCrs().code) {
-      let x = g.cx + (u * 2 - 1) * g.hw;
-      let y = g.cy + (1 - v * 2) * g.hh;
-      [x, y] = rotatePoint(x, y, g);
-      return sourceToLatLng(x, y, code);
-    }
-
-    function uvToLatLng(u, v, g = sourceGeometry(), code = currentCrs().code) {
-      if (transformMode === 'projection+tps' && tpsCorrection) {
-        const point = tpsCorrection.transform(u, v);
-        return L.latLng(point.lat, point.lon);
-      }
-      return projectionUvToLatLng(u, v, g, code);
+    function uvToLatLng(u,v,g=geometry) {
+      const point = (tpsCorrection?.transform || g.predict)(u,v);
+      return L.latLng(point.lat,point.lon);
     }
 
     class WarpedImageLayer extends L.Layer {
@@ -190,38 +150,19 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         ctx.globalAlpha = Number(els.opacity.value) / 100;
         ctx.imageSmoothingEnabled = !document.getElementById('pixelView').checked;
 
-        const crs = currentCrs();
-        const n = renderMesh;
-        let g;
-        try { g = sourceGeometry(crs.code); }
-        catch (err) { showError(err); return; }
-        if (!g) return;
-
-        const points = Array.from({ length: n + 1 }, () => Array(n + 1));
-        for (let j = 0; j <= n; j++) {
-          for (let i = 0; i <= n; i++) {
-            const u = i / n, v = j / n;
-            try {
-              const ll = uvToLatLng(u, v, g, crs.code);
-              if (Math.abs(ll.lat) > 85.05112878) throw new Error(t('Außerhalb Web Mercator'));
-              const lp = map.latLngToLayerPoint(ll).subtract(topLeft);
-              points[j][i] = { x: lp.x, y: lp.y, lon: ll.lng, sx: u * image.naturalWidth, sy: v * image.naturalHeight };
-            } catch (e) { points[j][i] = null; }
-          }
-        }
-
-        let skipped = 0;
-        const triangle = (a,b,c) => {
-          if (!a || !b || !c || Math.max(a.lon,b.lon,c.lon) - Math.min(a.lon,b.lon,c.lon) > 180) { skipped++; return; }
-          drawTriangle(ctx, image, a,b,c);
-          this._triangles.push([a, b, c]);
-        };
-        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-          const p00 = points[j][i], p10 = points[j][i+1], p01 = points[j+1][i], p11 = points[j+1][i+1];
-          triangle(p00, p10, p11);
-          triangle(p00, p11, p01);
-        }
-        bindText(ui.renderNote, () => skipped ? tr`${skipped} von ${2*n*n} Bilddreiecken außerhalb des darstellbaren Bereichs ausgelassen.` : '');
+        // Leaflet's latLngToLayerPoint rounds to integers. Keep subpixels
+        // until the browser rasterises the triangles.
+        const origin=map.getPixelOrigin().add(topLeft);
+        const mesh=adaptiveMesh((u,v)=>{
+          const ll=uvToLatLng(u,v);
+          if (Math.abs(ll.lat)>85.05112878) throw new Error(t('Außerhalb Web Mercator'));
+          const {x,y}=map.project(ll).subtract(origin);
+          return {x,y,lon:ll.lng};
+        },image.naturalWidth,image.naturalHeight,size,renderMesh);
+        this._triangles=mesh.triangles;
+        for (const [a,b,c] of this._triangles) drawTriangle(ctx,image,a,b,c);
+        bindText(ui.renderNote,()=>mesh.limited ? t('Maximale Rasterfeinheit erreicht.') :
+          mesh.skipped ? tr`${mesh.skipped} Bilddreiecke außerhalb des darstellbaren Bereichs ausgelassen.` : '');
       }
     }
 
@@ -282,10 +223,11 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       for (const id of ['opacity', 'showRaster', 'pixelView']) document.getElementById(id).disabled = !image || !fitted;
       bindAttribute(document.getElementById('rasterControls'), 'title', () => fitted ? t('Darstellung der Karte/Vorlage') : t('Karte/Vorlage zuerst mit dem Werkzeug „Karte/Vorlage einpassen“ zuweisen'));
       const enough = points.filter(p => p.fit).length >= 3;
+      ui.projectionChoice.disabled = busy || !!capture;
       ui.addPoint.disabled = !image || busy || !!capture;
       ui.clearPoints.disabled = !points.length || busy;
       ui.fitCrs.disabled = !image || !enough || busy || !!capture;
-      ui.cancelSearch.hidden = !busy || !cancellable; ui.cancelSearch.disabled = !busy || !cancellable || searchCancelled;
+      ui.cancelSearch.hidden = !busy || !cancelFit; ui.cancelSearch.disabled = !busy || !cancelFit;
       ui.saveProject.disabled = !image || !fitted || alignmentDirty || busy || !!capture;
       ui.showSource.disabled = busy || !!capture;
       ui.sourceFit.disabled = !image || busy;
@@ -294,6 +236,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       bindText(ui.alignmentLabel, () => alignmentDirty ? t('Anpassung aktualisieren') : fitted ? t('Automatisch angepasst') : t('Noch nicht angepasst'));
     }
     function invalidateResults({ keepAlignment = false } = {}) {
+      diagnostics = null;
       alignmentDirty = keepAlignment && fitted;
       if (!alignmentDirty) { fitted = false; transformMode = 'projection'; tpsCorrection = null; }
       bindText(ui.automationInfo, () => points.length ? t('Referenzpunkte geändert. Anpassung neu berechnen.') : '');
@@ -306,7 +249,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       sourceMarks.clearLayers(); targetMarks.clearLayers(); residualMarks.clearLayers(); ui.pointList.replaceChildren();
       let evaluation = null;
       if (image && fitted && !alignmentDirty) {
-        try { evaluation = transformMode === 'projection+tps' ? tpsCorrection : GeoFit.evaluate(points, sourceGeometry(), currentCrs().code, image.naturalWidth, image.naturalHeight); }
+        try { evaluation = evaluate(points,geometry,currentCrs().code,image.naturalWidth,image.naturalHeight,tpsCorrection?.transform); }
         catch (err) { showError(err); }
       }
       for (const point of points) {
@@ -341,10 +284,19 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       if (capture?.source && image) L.marker([(1-capture.source.v)*image.naturalHeight, capture.source.u*image.naturalWidth], { icon: markerIcon({ id: capture.id, fit: true }, 'pending'), interactive: false }).addTo(sourceMarks);
       if (capture?.mapSource) L.marker(capture.mapSource, { icon: markerIcon({ id: capture.id, fit: true }, 'pending'), interactive: false }).addTo(targetMarks);
       const lines = [];
-      if (transformMode === 'projection+tps' && evaluation?.fit) {
-        lines.push(tr`TPS (${evaluation.fit.count} Stützpunkte): an den Fit-Punkten passgenau\nGenauigkeit zwischen und außerhalb der Punkte hängt von deren Verteilung ab.`);
-      } else if (evaluation?.fit) {
-        lines.push(tr`Fit (${evaluation.fit.count}): RMS ${formatDistance(evaluation.fit.rms)}\nMittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evaluation.fit.max)}`);
+      if (evaluation?.fit) {
+        lines.push(t(currentCrs().label)+(geometry.affine ? t(' · affin') : ''));
+        if (tpsCorrection) lines.push(tr`Lokale Korrektur mit ${evaluation.fit.count} Stützpunkten`);
+        lines.push(tr`Fit (${evaluation.fit.count}): RMS ${formatDistance(evaluation.fit.rms)}
+Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evaluation.fit.max)}`);
+      }
+      if (evaluation && diagnostics) {
+        lines.push(tr`Kreuzvalidierung (RMS) · ${diagnostics.rms.toFixed(2)} px`);
+        if (diagnostics.outlier) lines.push(tr`Punkt ${diagnostics.outlier} prüfen. Ungewöhnlich große Abweichung.`);
+        if (diagnostics.corner>=0) lines.push([
+          t('Oben links fehlen Referenzpunkte.'),t('Oben rechts fehlen Referenzpunkte.'),
+          t('Unten links fehlen Referenzpunkte.'),t('Unten rechts fehlen Referenzpunkte.')
+        ][diagnostics.corner]);
       }
       if (Number.isFinite(evaluation?.pixel?.rms)) lines.push(tr`RMS im Originalbild: ${evaluation.pixel.rms.toFixed(2)} px`);
       if (evaluation?.control) lines.push(tr`Kontrolle (${evaluation.control.count}): RMS ${formatDistance(evaluation.control.rms)}\nMittel ${formatDistance(evaluation.control.mean)} · Maximum ${formatDistance(evaluation.control.max)}`);
@@ -398,13 +350,24 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       const keepAlignment = fitted;
       capture = null; updateCapture(); pointsChanged({ keepAlignment });
     });
-    function applyResult(result) {
-      if(result.model) registerModel(result.model);
-      const index = candidates.findIndex(c => c.code === result.code);
-      const ll = sourceToLatLng(result.g.cx, result.g.cy, result.code);
-      currentCrsIndex = index; imageCenter = ll; halfWidthSource = result.g.hw;
-      rotation = result.g.rot*180/Math.PI; fitted = true; alignmentDirty = false; transformMode = 'projection'; tpsCorrection = null;
-      bindText(ui.notice, () => result.warning || ''); refresh();
+    function prepareGeometry(g,def,img,refs,smoothing) {
+      const {naturalWidth:w,naturalHeight:h}=img;
+      const predict=predictor(g,def,w,h);
+      const correction=smoothing==null ? null : ThinPlateSpline.fitResiduals(refs,w,h,predict,smoothing);
+      return { geometry:{...g,predict}, correction, center:predict(.5,.5) };
+    }
+    function applyGeometry(code,model,prepared,report) {
+      if (model) registerModel(model);
+      currentCrsIndex=candidates.findIndex(c=>c.code===code);
+      geometry=prepared.geometry;
+      diagnostics=report;
+      tpsCorrection=prepared.correction;
+      imageCenter=L.latLng(prepared.center.lat,prepared.center.lon);
+      halfWidthSource=geometry.hw;
+      rotation=geometry.rot*180/Math.PI;
+      fitted=true;
+      alignmentDirty=false;
+      transformMode=tpsCorrection?'projection+tps':'projection';
     }
     function setBusy(value) {
       busy = value;
@@ -421,81 +384,38 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       return entry;
     }
     async function automaticFit() {
-      const fitCount = points.filter(point => point.fit).length;
-      if (busy || capture || !image || fitCount < 3) return;
-      searchCancelled = false; cancellable = true; setBusy(true); bindText(ui.notice, () => '');
-      const computed = [];
+      if (busy || capture || !image || points.filter(p=>p.fit).length<3) return;
+      const previous=ui.automationInfo.textContent;
+      let worker;
       try {
-        for (let index = 0; index < fixedCodes.length; index++) {
-          await new Promise(resolve => setTimeout(resolve, 0));
-          if (searchCancelled) throw new Error(t('Suche abgebrochen; bisherige Ausrichtung bleibt erhalten.'));
-          bindText(ui.automationInfo, () => tr`Stufe 1/3: Projektionsmodelle prüfen (${index + 1}/${fixedCodes.length})`);
-          const code = fixedCodes[index];
-          try { computed.push(GeoFit.solve(points, code, image.naturalWidth, image.naturalHeight)); }
-          catch (error) { computed.push({ code, error: error.message }); }
-        }
-
-        if (fitCount >= ProjectionSearch.minimumPoints) {
-          const families = Object.keys(ProjectionSearch.names);
-          for (let index = 0; index < families.length; index++) {
-            const family = families[index];
-            if (searchCancelled) throw new Error(t('Suche abgebrochen; bisherige Ausrichtung bleibt erhalten.'));
-            const progress = (start, total) => {
-              bindText(ui.automationInfo, () => tr`Stufe 2/3: Projektionsparameter optimieren (${index + 1}/${families.length}, Versuch ${start}/${total})`);
-            };
-            try {
-              const result = await ProjectionSearch.search(points, family, image.naturalWidth, image.naturalHeight, { cancelled: () => searchCancelled, progress });
-              computed.push({ ...result, label: ProjectionSearch.names[family] });
-            } catch (error) {
-              if (searchCancelled) throw error;
-              computed.push({ code: `CUSTOM:${family}`, label: ProjectionSearch.names[family], error: error.message });
-            }
-          }
-        }
-
-        computed.sort((left, right) => (left.error ? Infinity : left.fit.rms) - (right.error ? Infinity : right.fit.rms));
-        const best = computed.find(result => !result.error);
-        if (!best) throw new Error(t('Keine Projektionsvariante konnte angepasst werden.'));
-        for (const result of computed) if (result.model) registerModel(result.model);
-        applyResult(best);
-
-        const pixelRms = best.pixel?.rms;
-        const threshold = Math.max(3, Math.min(12, Math.hypot(image.naturalWidth, image.naturalHeight) * .004));
-        const needsCorrection = Number.isFinite(pixelRms) && pixelRms > threshold;
-        if (needsCorrection && fitCount >= ThinPlateSpline.minimumPoints) {
-          bindText(ui.automationInfo, () => t('Stufe 3/3: Lokale TPS-Korrektur berechnen'));
-          await new Promise(resolve => setTimeout(resolve, 0));
-          try {
-            const geometry = sourceGeometry();
-            const code = currentCrs().code;
-            const basePredict = (u, v) => {
-              const latLng = projectionUvToLatLng(u, v, geometry, code);
-              return { lat: latLng.lat, lon: latLng.lng };
-            };
-            tpsCorrection = ThinPlateSpline.fitResiduals(points, image.naturalWidth, image.naturalHeight, basePredict);
-            transformMode = 'projection+tps';
-            bindText(ui.automationInfo, () => tr`TPS-Korrektur verwendet · ${fitCount} Fit-Punkte · vorheriger Restfehler ${pixelRms.toFixed(1)} px`);
-            bindText(ui.notice, () => t('Die Projektionsanpassung allein war nicht genau genug. Lokale Abweichungen werden deshalb geometrisch korrigiert.'));
-            refresh();
-          } catch (error) {
-            transformMode = 'projection'; tpsCorrection = null;
-            bindText(ui.automationInfo, () => tr`Projektionsmodell verwendet · Restfehler ${pixelRms.toFixed(1)} px`);
-            bindText(ui.notice, () => tr`TPS-Korrektur nicht stabil möglich: ${error.message}`);
-          }
-        } else {
-          const stage = best.model ? t('Optimiertes Projektionsmodell') : t('Festes Projektionsmodell');
-          bindText(ui.automationInfo, () => tr`${stage} verwendet · Restfehler ${Number.isFinite(pixelRms) ? pixelRms.toFixed(1) + ' px' : t('nicht berechenbar')}`);
-          if (needsCorrection) {
-            bindText(ui.notice, () => tr`Für eine automatische TPS-Korrektur werden mindestens ${ThinPlateSpline.minimumPoints} aktive, gut verteilte Referenzpunkte benötigt.`);
-          }
-        }
+        worker=new Worker(new URL('./geo/fit-worker.js',import.meta.url),{type:'module'});
+        bindText(ui.notice,()=> '');
+        const result=await new Promise((resolve,reject)=>{
+          cancelFit=()=>reject(new Error(t('Suche abgebrochen; bisherige Ausrichtung bleibt erhalten.')));
+          setBusy(true);
+          worker.onerror=event=>reject(new Error(event.message || t('Anpassung fehlgeschlagen.')));
+          worker.onmessage=({data})=>{
+            if (data.error) reject(new Error(data.error));
+            else if (data.result) resolve(data.result);
+            else bindText(ui.automationInfo,()=>tr`Projektionen prüfen · ${data.index}/${data.total}`);
+          };
+          worker.postMessage({points,width:image.naturalWidth,height:image.naturalHeight,choice:ui.projectionChoice.value});
+        });
+        const def=result.model ? ProjectionSearch.definition(result.model) : result.code;
+        const prepared=prepareGeometry(result.g,def,image,points,result.smoothing);
+        applyGeometry(result.code,result.model,prepared,result.diagnostics);
+        bindText(ui.automationInfo,()=>prepared.correction ? t('TPS-Korrektur verwendet') : t('Projektionsmodell verwendet'));
+        refresh();
       } catch (error) {
+        bindText(ui.automationInfo,()=>previous);
         showError(error);
-        if (!fitted) bindText(ui.automationInfo, () => '');
       } finally {
-        cancellable = false; setBusy(false);
+        worker?.terminate();
+        cancelFit=null;
+        setBusy(false);
       }
     }
+
     function fitSource() { if (image) sourceMap.fitBounds([[0,0],[image.naturalHeight,image.naturalWidth]], { padding: [20,20], animate: false }); }
     function readDataUrl(file) { return new Promise((resolve,reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error(t('Datei konnte nicht gelesen werden.'))); reader.readAsDataURL(file); }); }
     function decodeImage(data) { return new Promise((resolve,reject) => { const img = new Image(); img.onload = () => img.naturalWidth && img.naturalHeight ? resolve(img) : reject(new Error(t('Leeres Bild.'))); img.onerror = () => reject(new Error(t('Bild konnte nicht geladen werden.'))); img.src = data; }); }
@@ -508,14 +428,16 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
     function saveProject() {
       if (!image || !fitted || alignmentDirty || busy || capture) return;
       const viewCenter = map.getCenter().wrap();
-      const project = { format: 'pixelkarte-georeferenzierung', version: 3, image: { name: imageName, data: imageData }, points, alignment: { method: transformMode, code: currentCrs().code, projection: currentCrs().model, center: { lat: imageCenter.lat, lon: imageCenter.lng }, halfWidth: halfWidthSource, rotation, tpsRegularization: transformMode === 'projection+tps' ? tpsCorrection.regularization : undefined }, view: { center: { lat: Math.max(-85,Math.min(85,viewCenter.lat)), lon: viewCenter.lng }, zoom: map.getZoom(), basemap: els.basemap.value, opacity: Number(els.opacity.value), mesh: renderMesh, showSource: ui.showSource.checked, showResiduals: ui.showResiduals.checked } };
+      const project = { format: 'pixelkarte-georeferenzierung', version: 4, image: { name: imageName, data: imageData }, points, alignment: {
+        matrix:matrixFor(geometry,image.naturalWidth), affine:!!geometry.affine,
+        choice:ui.projectionChoice.value, diagnostics, method: transformMode, code: currentCrs().code, projection: currentCrs().model, center: { lat: imageCenter.lat, lon: imageCenter.lng }, halfWidth: halfWidthSource, rotation, tpsRegularization: transformMode === 'projection+tps' ? tpsCorrection.regularization : undefined }, view: { center: { lat: Math.max(-85,Math.min(85,viewCenter.lat)), lon: viewCenter.lng }, zoom: map.getZoom(), basemap: els.basemap.value, opacity: Number(els.opacity.value), mesh: renderMesh, showSource: ui.showSource.checked, showResiduals: ui.showResiduals.checked } };
       const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a'); link.href = url; link.download = imageName.replace(/\.[^.]+$/, '') + '.georeferenzierung.json'; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     function validateProject(data) {
       const finite = Number.isFinite;
       const ll = p => p && finite(p.lat) && finite(p.lon) && Math.abs(p.lat) <= 85.05112878 && Math.abs(p.lon) <= 180;
-      if (!data || data.format !== 'pixelkarte-georeferenzierung' || ![1,2,3].includes(data.version)) throw new Error(t('Unbekanntes Projektformat oder unbekannte Version.'));
+      if (!data || data.format !== 'pixelkarte-georeferenzierung' || ![1,2,3,4].includes(data.version)) throw new Error(t('Unbekanntes Projektformat oder unbekannte Version.'));
       if (typeof data.image?.name !== 'string' || typeof data.image?.data !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$/.test(data.image.data)) throw new Error(t('Projekt enthält kein unterstütztes eingebettetes Bild.'));
       if (!Array.isArray(data.points)) throw new Error(t('Referenzpunktliste fehlt.'));
       const ids = new Set();
@@ -527,6 +449,17 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       // Retired providers in saved projects use the current reference map.
       if (v && ['esriStreet', 'esriTopo'].includes(v.basemap)) v.basemap = 'reference';
       if (!a || !ll(a.center) || !finite(a.halfWidth) || a.halfWidth <= 0 || !finite(a.rotation) || Math.abs(a.rotation) > 180) throw new Error(t('Ungültige Ausrichtung.'));
+      if (data.version===4) {
+        if (!Array.isArray(a.matrix) || a.matrix.length!==4 || !a.matrix.every(finite) ||
+            typeof a.affine!=='boolean' || (a.choice!=='' && !choices.some(c=>c.code===a.choice)))
+          throw new Error(t('Ungültige Ausrichtung.'));
+        invertMatrix(a.matrix);
+        const report=a.diagnostics;
+        if (report!=null && (!finite(report.rms) || report.rms<0 || ![-1,0,1,2,3].includes(report.corner) ||
+            (report.outlier!=null && !ids.has(report.outlier)))) throw new Error(t('Ungültige Ausrichtung.'));
+      }
+      if (a.tpsRegularization!=null && (!finite(a.tpsRegularization) || a.tpsRegularization<0))
+        throw new Error(t('Ungültige Ausrichtung.'));
       const method = data.version >= 3 ? a.method : 'projection';
       if (!['projection','projection+tps'].includes(method)) throw new Error(t('Unbekannte Transformationsmethode.'));
       if (method === 'projection+tps' && data.points.filter(point => point.fit).length < ThinPlateSpline.minimumPoints) throw new Error(t('Zu wenige Fit-Punkte für die gespeicherte TPS-Korrektur.'));
@@ -544,25 +477,23 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         const data = validateProject(JSON.parse(await file.text())), img = await decodeImage(data.image.data);
         if (version !== imageLoadVersion) return;
         const a = data.alignment, v = data.view;
-        if(a.projection)registerModel(a.projection);
-        capture = null; installImage(img, data.image.data, data.image.name);
-        points = data.points.map(p => ({ id: p.id, fit: p.fit, source: { u: p.source.u, v: p.source.v }, target: { lat: p.target.lat, lon: p.target.lon } })); nextPointId = points.reduce((m,p) => Math.max(m,p.id+1),1);
-        currentCrsIndex = candidates.findIndex(c => c.code === a.code);
-        imageCenter = L.latLng(a.center.lat,a.center.lon); halfWidthSource = a.halfWidth; rotation = a.rotation; renderMesh = v.mesh;
+        const def=a.projection ? ProjectionSearch.definition(a.projection) : a.code;
+        const [cx,cy]=proj4('EPSG:4326',def,[a.center.lon,a.center.lat]);
+        const g={cx,cy,hw:a.halfWidth,rot:a.rotation*Math.PI/180,
+          matrix:data.version===4?a.matrix:undefined, affine:data.version===4 && a.affine};
+        const refs=data.points.map(({id,fit,source,target})=>({id,fit,source,target}));
+        const smoothing=data.version>=3 && a.method==='projection+tps' ? a.tpsRegularization??1e-8 : null;
+        const prepared=prepareGeometry(g,def,img,refs,smoothing);
+        capture=null;
+        installImage(img,data.image.data,data.image.name);
+        points=refs;
+        nextPointId=points.reduce((m,p)=>Math.max(m,p.id+1),1);
+        ui.projectionChoice.value=data.version===4?a.choice:'';
+        applyGeometry(a.code,a.projection,prepared,data.version===4?a.diagnostics:null);
+        renderMesh=v.mesh;
         els.opacity.value = v.opacity; bindText(els.opacityValue, () => v.opacity+' %');
         map.removeLayer(activeBasemap); els.basemap.value = v.basemap; activeBasemap = basemaps[v.basemap].addTo(map);
         map.setView([v.center.lat,v.center.lon],v.zoom, { animate: false }); ui.showResiduals.checked = v.showResiduals; setSourceVisible(v.showSource);
-        fitted = true; alignmentDirty = false; transformMode = 'projection'; tpsCorrection = null;
-        if (a.method === 'projection+tps') {
-          const geometry = sourceGeometry();
-          const code = currentCrs().code;
-          const basePredict = (u, v) => {
-            const latLng = projectionUvToLatLng(u, v, geometry, code);
-            return { lat: latLng.lat, lon: latLng.lng };
-          };
-          tpsCorrection = ThinPlateSpline.fitResiduals(points, image.naturalWidth, image.naturalHeight, basePredict, a.tpsRegularization || 1e-8);
-          transformMode = 'projection+tps';
-        }
         updateCapture(); bindText(ui.notice, () => t('Projekt geladen.'));
         bindText(ui.automationInfo, () => transformMode === 'projection+tps' ? t('Gespeichertes Projektionsmodell mit TPS-Korrektur') : t('Gespeichertes Projektionsmodell'));
         refresh();
@@ -585,7 +516,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         const data = await readDataUrl(file), img = await decodeImage(data);
         if (version !== imageLoadVersion) return;
         capture = null; points = []; nextPointId = 1; installImage(img,data,file.name);
-        imageCenter = map.getCenter(); halfWidthSource = null; rotation = 0; currentCrsIndex = 3;
+        ui.projectionChoice.value=''; geometry=null; imageCenter = map.getCenter(); halfWidthSource = null; rotation = 0; currentCrsIndex = 3;
         invalidateResults(); updateCapture(); bindText(ui.notice, () => ''); refresh();
       } catch (err) { showError(err); }
       finally { els.file.value = ''; setBusy(false); }
@@ -602,7 +533,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
     document.getElementById('zoomImage').onclick = () => {
       if(!image||busy)return;
       try{
-        const g=sourceGeometry(),bounds=L.latLngBounds([]);
+        const g=geometry,bounds=L.latLngBounds([]);
         for(let j=0;j<=10;j++)for(let i=0;i<=10;i++){
           try{const ll=uvToLatLng(i/10,j/10,g);if(Math.abs(ll.lat)<85&&Math.abs(ll.lng-imageCenter.lng)<180)bounds.extend(ll);}catch(_){}
         }
@@ -610,7 +541,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       }catch(err){showError(err);}
     };
     ui.fitCrs.onclick = automaticFit;
-    ui.cancelSearch.onclick = () => {searchCancelled=true;ui.cancelSearch.disabled=true;bindText(ui.automationInfo, () => t('Wird abgebrochen …'));};
+    ui.cancelSearch.onclick = () => cancelFit?.();
     ui.saveProject.onclick = saveProject;
     ui.loadProject.onclick = () => ui.projectFile.click();
     ui.projectFile.onchange = () => loadProject(ui.projectFile.files[0]);
@@ -632,7 +563,8 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         const previous = georeferenceSnapshot;
         imageLoadVersion++;
         ({ image, imageName, imageData, points, nextPointId, fitted, alignmentDirty, transformMode, tpsCorrection,
-          currentCrsIndex, rotation, renderMesh, imageCenter, halfWidthSource } = previous);
+          currentCrsIndex, rotation, renderMesh, imageCenter, halfWidthSource, geometry, diagnostics } = previous);
+        ui.projectionChoice.value=previous.choice;
         capture = null;
         candidates.splice(0, candidates.length, ...previous.candidates);
         for (const entry of candidates) if (entry.def) proj4.defs(entry.code, entry.def);
@@ -665,7 +597,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
           originalRasterData = context.getImageData(0, 0, canvas.width, canvas.height);
           originalRasterCanvas = canvas; originalRasterImage = image;
         }
-        const width = image.naturalWidth, height = image.naturalHeight, g = sourceGeometry();
+        const width = image.naturalWidth, height = image.naturalHeight, g = geometry;
         const pixelToLatLng = p => uvToLatLng((p[0] + .5) / width, (p[1] + .5) / height, g);
         const forward = p => { const ll = L.CRS.EPSG3857.project(pixelToLatLng(p)); return [ll.x, ll.y]; };
         const inverse = createRasterInverse(width, height, forward);
@@ -677,7 +609,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         if (!active) georeferenceSnapshot = {
           image, imageName, imageData, points: structuredClone(points), nextPointId, fitted, alignmentDirty,
           transformMode, tpsCorrection, currentCrsIndex, rotation, renderMesh, imageCenter, halfWidthSource,
-          candidates: structuredClone(candidates), opacity: els.opacity.value, basemap: els.basemap.value,
+          geometry, diagnostics, choice:ui.projectionChoice.value, candidates: structuredClone(candidates), opacity: els.opacity.value, basemap: els.basemap.value,
           showRaster: document.getElementById('showRaster').checked, pixelView: document.getElementById('pixelView').checked,
           showSource: ui.showSource.checked, showResiduals: ui.showResiduals.checked,
           center: map.getCenter(), zoom: map.getZoom(), automationInfo: ui.automationInfo.textContent

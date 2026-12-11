@@ -51,11 +51,46 @@ test('vereinfachter Georeferenzierungs-Workflow', async ({ page }) => {
   expect(pageErrors).toEqual([]);
 });
 
+test('vorgegebene Projektion und affine Ausrichtung bleiben beim Laden erhalten', async ({page}) => {
+  await openApp(page);
+  await loadSyntheticProject(page, 'affine');
+  await page.locator('#projectionChoice').selectOption('EPSG:4326');
+  await page.locator('#fitCrs').click();
+  const metrics = page.locator('#metrics');
+  await expect(metrics).toContainText('affin');
+  await expect(metrics).toContainText('Kreuzvalidierung (RMS) · 0.00 px');
+  const before = await metrics.innerText();
+  const download = page.waitForEvent('download');
+  await page.locator('#saveProject').click();
+  const saved = await (await download).path();
+  await openApp(page);
+  await page.locator('#projectFile').setInputFiles(saved);
+  await expect(page.locator('#projectionChoice')).toHaveValue('EPSG:4326');
+  await expect(metrics).toHaveText(before);
+  await expect.poll(() => paintedPixels(page.locator('.leaflet-warped-image-layer'))).toBeGreaterThan(1000);
+  await page.locator('#projectionChoice').selectOption('');
+  await page.evaluate(() => {
+    document.getElementById('fitCrs').click();
+    document.getElementById('cancelSearch').click();
+  });
+  await expect(page.locator('#notice')).toContainText('Suche abgebrochen');
+  await expect(metrics).toHaveText(before);
+});
+
+test('Kreuzvalidierung verwirft eine nicht vorhersagbare lokale Korrektur', async ({page}) => {
+  await openApp(page);
+  await loadSyntheticProject(page, true);
+  await page.locator('#fitCrs').click();
+  await expect(page.locator('#fitCrs')).toBeEnabled({timeout: 45_000});
+  await expect(page.locator('#metrics')).toContainText('Kreuzvalidierung');
+  await expect(page.locator('#automationInfo')).toContainText('Projektionsmodell verwendet');
+});
+
 test('eskaliert bei lokalen Verzerrungen automatisch zu TPS', async ({ page }) => {
   test.setTimeout(150_000);
   await openApp(page);
-  await loadSyntheticProject(page, true);
-  await expect(page.locator('#pointList tr')).toHaveCount(9);
+  await loadSyntheticProject(page, 'smooth');
+  await expect(page.locator('#pointList tr')).toHaveCount(16);
 
   await page.locator('#fitCrs').click();
   await expect(page.locator('#fitCrs')).toBeEnabled({ timeout: 120_000 });
@@ -70,7 +105,7 @@ test('eskaliert bei lokalen Verzerrungen automatisch zu TPS', async ({ page }) =
   await page.reload();
   await page.locator('#projectFile').setInputFiles(savedProject);
   await expect(page.locator('#automationInfo')).toContainText('Gespeichertes Projektionsmodell mit TPS-Korrektur');
-  await expect(page.locator('#pointList tr')).toHaveCount(9);
+  await expect(page.locator('#pointList tr')).toHaveCount(16);
 });
 
 test('Originalbild zoomt ohne seitlichen Versatz', async ({ page }) => {
@@ -215,16 +250,25 @@ async function loadSyntheticProject(page, distorted = false, traceKind = null) {
       else if (traceKind === 'polygon') context.strokeRect(25, 25, 130, 70);
       else { context.beginPath(); context.moveTo(20, 60); context.lineTo(160, 60); context.stroke(); }
     }
-    const coordinates = useDistortion
+    const grid = [.08,.36,.64,.92];
+    const coordinates = useDistortion === 'smooth'
+      ? grid.flatMap(u => grid.map(v => [u,v]))
+      : useDistortion
       ? [[.08,.08], [.5,.08], [.92,.08], [.08,.5], [.5,.5], [.92,.5], [.08,.92], [.5,.92], [.92,.92]]
       : [[.1,.1], [.9,.1], [.1,.9], [.9,.9], [.5,.5]];
+    function displacement(u,v) {
+      if (useDistortion === 'affine') return .5*(u-.5)+.6*(v-.5);
+      if (useDistortion === 'smooth') return 1.6*Math.sin(Math.PI*u)*Math.sin(Math.PI*v);
+      if (useDistortion) return 2.5 * Math.sin(2 * Math.PI * u) * Math.sin(Math.PI * v);
+      return 0;
+    }
     const points = coordinates.map(([u, v], index) => ({
       id: index + 1,
       fit: true,
       source: { u, v },
       target: {
-        lon: 10 + (u * 2 - 1) * 10 + (useDistortion ? 2.5 * Math.sin(2 * Math.PI * u) * Math.sin(Math.PI * v) : 0),
-        lat: 50 + (1 - v * 2) * (10 * 2 / 3) + (useDistortion ? 1.8 * Math.sin(Math.PI * u) * Math.sin(2 * Math.PI * v) : 0)
+        lon: 10 + (u * 2 - 1) * 10 + displacement(u,v),
+        lat: 50 + (1 - v * 2) * (10 * 2 / 3) + (useDistortion === true ? 1.8 * Math.sin(Math.PI * u) * Math.sin(2 * Math.PI * v) : 0)
       }
     }));
     return {

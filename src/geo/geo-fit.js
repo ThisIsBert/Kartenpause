@@ -1,6 +1,6 @@
 import { t } from '../i18n.js';
 import proj4 from 'proj4';
-import numeric from 'numeric';
+
 
 export const GeoFit = (() => {
     const radians = Math.PI / 180;
@@ -12,31 +12,10 @@ export const GeoFit = (() => {
     function xy(point, width, height) {
       return [(point.source.u - .5) * width, (.5 - point.source.v) * height];
     }
-    function predict(point, g, code, width, height) {
-      const [x, y] = xy(point, width, height), scale = 2 * g.hw / width;
-      const c = Math.cos(g.rot), s = Math.sin(g.rot);
-      const ll = proj4(code, 'EPSG:4326', [g.cx + scale * (c * x - s * y), g.cy + scale * (s * x + c * y)]);
-      if (!ll.every(Number.isFinite) || Math.abs(ll[1]) > 90) throw new Error(t('Punkt außerhalb des Projektionsbereichs.'));
-      return { lon: ll[0], lat: ll[1] };
-    }
     function stats(rows) {
       if (!rows.length) return null;
       if (rows.some(r => !Number.isFinite(r.error))) return { rms: Infinity, mean: Infinity, max: Infinity, count: rows.length };
       return { rms: Math.sqrt(rows.reduce((s, r) => s + r.error ** 2, 0) / rows.length), mean: rows.reduce((s, r) => s + r.error, 0) / rows.length, max: Math.max(...rows.map(r => r.error)), count: rows.length };
-    }
-    function evaluate(points, g, code, width, height) {
-      const rows = points.map(point => {
-        try {
-          const predicted = predict(point, g, code, width, height);
-          const target = proj4('EPSG:4326', code, [point.target.lon,point.target.lat]);
-          const dx=target[0]-g.cx, dy=target[1]-g.cy, c=Math.cos(g.rot), s=Math.sin(g.rot), scale=2*g.hw/width;
-          const [x,y]=xy(point,width,height);
-          const pixelError=Math.hypot((c*dx+s*dy)/scale-x,(-s*dx+c*dy)/scale-y);
-          return { id: point.id, fit: point.fit, predicted, error: distance(predicted, point.target), pixelError };
-        }
-        catch (_) { return { id: point.id, fit: point.fit, predicted: null, error: Infinity }; }
-      });
-      return { rows, fit: stats(rows.filter(r => r.fit)), control: stats(rows.filter(r => !r.fit)), pixel: stats(rows.filter(r=>r.fit).map(r=>({error:r.pixelError}))) };
     }
     function distribution(points, width, height) {
       const fit = points.filter(p => p.fit), coords = fit.map(p => xy(p, width, height));
@@ -50,48 +29,136 @@ export const GeoFit = (() => {
       if (trace / fit.length / (width ** 2 + height ** 2) < .01) return t('Fit-Punkte liegen eng beieinander. Die übrige Bildfläche ist schlecht abgesichert.');
       return '';
     }
-    function solve(points, code, width, height, refine = true) {
-      const fit = points.filter(p => p.fit);
-      if (fit.length < 3) throw new Error(t('Mindestens drei aktive Fit-Punktpaare erforderlich.'));
-      const src = fit.map(p => xy(p, width, height));
-      const dst = fit.map(p => {
-        const q = proj4('EPSG:4326', code, [p.target.lon, p.target.lat]);
-        if (!q.every(Number.isFinite)) throw new Error(t('Zielpunkt nicht projizierbar.'));
-        const back = proj4(code, 'EPSG:4326', q);
-        if (!back.every(Number.isFinite) || distance(p.target, { lon: back[0], lat: back[1] }) > 2) throw new Error(t('Zielpunkt außerhalb des zuverlässig transformierbaren Bereichs.'));
-        return q;
-      });
-      const mean = data => [0, 1].map(k => data.reduce((s, p) => s + p[k], 0) / data.length);
-      const sm = mean(src), dm = mean(dst);
-      let den = 0, dot = 0, cross = 0;
-      src.forEach((p, i) => {
-        const x = p[0] - sm[0], y = p[1] - sm[1], X = dst[i][0] - dm[0], Y = dst[i][1] - dm[1];
-        den += x*x + y*y; dot += x*X + y*Y; cross += x*Y - y*X;
-      });
-      if (den / fit.length < 4) throw new Error(t('Fit-Punkte liegen nahezu aufeinander.'));
-      // Complex multiplication encodes rotation and a single scale, with no reflection.
-      const a = dot / den, b = cross / den, scale = Math.hypot(a, b);
-      if (!Number.isFinite(scale) || scale < 1e-12) throw new Error(t('Zielpunkte ergeben keinen brauchbaren Maßstab.'));
-      const initial = { cx: dm[0] - a*sm[0] + b*sm[1], cy: dm[1] - b*sm[0] - a*sm[1], hw: scale*width/2, hh: scale*height/2, rot: Math.atan2(b, a) };
-      if (!refine) return { code, g: initial, ...evaluate(points,initial,code,width,height), warning: '' };
-      const reference = Math.max(1, fit.reduce((s, p) => s + distance(p.target, fit[0].target) ** 2, 0) / fit.length);
-      const geometry = v => ({ cx: initial.cx + v[0]*initial.hw, cy: initial.cy + v[1]*initial.hw, hw: initial.hw*Math.exp(v[2]), hh: initial.hh*Math.exp(v[2]), rot: initial.rot + v[3] });
-      const loss = v => {
-        if (!v.every(Number.isFinite) || Math.abs(v[2]) > 10) return 1e12;
-        const result = evaluate(fit, geometry(v), code, width, height).fit.rms;
-        return Number.isFinite(result) ? result ** 2 / reference : 1e12;
-      };
-      if (!numeric?.uncmin) throw new Error(t('Optimierungsbibliothek nicht geladen. Internetverbindung prüfen und neu laden.'));
-      const start = [0, 0, 0, 0], initialLoss = loss(start);
-      if (initialLoss >= 1e12) throw new Error(t('Anfangsanpassung nicht rücktransformierbar.'));
-      let g = initial, warning = '';
-      try {
-        const opt = numeric.uncmin(loss, start, 1e-9, undefined, 250);
-        if (loss(opt.solution) <= initialLoss) g = geometry(opt.solution);
-        if (opt.iterations >= 250) warning = t('Iterationsgrenze erreicht; beste gefundene Anpassung.');
-      } catch (_) { warning = t('Numerische Verfeinerung fehlgeschlagen; Ausgangsanpassung verwendet.'); }
-      g.rot = ((g.rot + Math.PI) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI) - Math.PI;
-      return { code, g, ...evaluate(points, g, code, width, height), warning };
-    }
-    return { distance, evaluate, solve, distribution };
+    return { distance, stats, xy, distribution };
   })();
+
+// A maps centred, north-up image pixels to the plane of the source CRS.
+// For versions 1–3 reconstruct A from the rotation and a single scale.
+export function matrixFor(g, width) {
+  if (g.matrix) return g.matrix;
+  const scale = 2 * g.hw / width;
+  const a = scale * Math.cos(g.rot), b = scale * Math.sin(g.rot);
+  return [a, -b, b, a];
+}
+
+export function invertMatrix([a, b, c, d]) {
+  const det = a*d - b*c;
+  // Reject reflections and ill-conditioned maps, independent of CRS units.
+  if (!(det > 1e-5 * (a*a + b*b + c*c + d*d))) throw new Error(t('Ungültige Ausrichtung.'));
+  return [d/det, -b/det, -c/det, a/det];
+}
+
+export function predictor(g, code, width, height) {
+  const crs = proj4('EPSG:4326', code);
+  const [a,b,c,d] = matrixFor(g, width);
+  return (u,v) => {
+    const x = (u-.5)*width, y = (.5-v)*height;
+    const [lon,lat] = crs.inverse([g.cx+a*x+b*y, g.cy+c*x+d*y]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat)>90)
+      throw new Error(t('Ungültige Rücktransformation'));
+    return {lon,lat};
+  };
+}
+
+export function pixelDistance(crs, inverse, predicted, target) {
+  const [x,y] = crs.forward([predicted.lon,predicted.lat]);
+  const [X,Y] = crs.forward([target.lon,target.lat]);
+  const [a,b,c,d] = inverse;
+  return Math.hypot(a*(x-X)+b*(y-Y), c*(x-X)+d*(y-Y));
+}
+
+export function evaluate(points, g, code, width, height, transform) {
+  const project = transform || predictor(g,code,width,height);
+  const inverse = invertMatrix(matrixFor(g,width)), crs = proj4('EPSG:4326',code);
+  const rows = points.map(({source,target,id,fit}) => {
+    try {
+      const predicted = project(source.u,source.v);
+      const pixelError = pixelDistance(crs,inverse,predicted,target);
+      return {id,fit,predicted,pixelError,error: GeoFit.distance(predicted,target)};
+    } catch { return {id,fit,predicted:null,error:Infinity,pixelError:Infinity}; }
+  });
+  const active = rows.filter(r=>r.fit);
+  return { rows, fit: GeoFit.stats(active), control: GeoFit.stats(rows.filter(r=>!r.fit)),
+    pixel: GeoFit.stats(active.map(r=>({error:r.pixelError}))) };
+}
+
+export function median(values) {
+  const sorted = [...values].sort((a,b)=>a-b), mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])/2;
+}
+
+// Regress pixels on projected coordinates. This gives a common loss for
+// geographic degrees, metres and arbitrary projections, even with shear.
+function regress(samples, weights, affine) {
+  let total=0, X=0, Y=0, x=0, y=0;
+  samples.forEach((p,i)=>{
+    const w=weights[i];
+    total+=w; X+=w*p.X; Y+=w*p.Y; x+=w*p.x; y+=w*p.y;
+  });
+  X/=total; Y/=total; x/=total; y/=total;
+  let xx=0, yy=0, xy=0, ux=0, uy=0, vx=0, vy=0;
+  samples.forEach((p,i)=>{
+    const w=weights[i], dx=p.X-X, dy=p.Y-Y;
+    xx+=w*dx*dx; yy+=w*dy*dy; xy+=w*dx*dy;
+    ux+=w*dx*(p.x-x); uy+=w*dy*(p.x-x);
+    vx+=w*dx*(p.y-y); vy+=w*dy*(p.y-y);
+  });
+  const energy=xx+yy, det=xx*yy-xy*xy;
+  if (!(energy>0) || (affine && det < 1e-6*energy**2)) return null;
+  const inverse = affine
+    ? [(ux*yy-uy*xy)/det,(uy*xx-ux*xy)/det,(vx*yy-vy*xy)/det,(vy*xx-vx*xy)/det]
+    : [(ux+vy)/energy,(uy-vx)/energy,(vx-uy)/energy,(ux+vy)/energy];
+  let matrix;
+  try { matrix=invertMatrix(inverse); } catch { return null; }
+  const [a,b,c,d]=inverse;
+  const errors=samples.map(p=>Math.hypot(a*(p.X-X)+b*(p.Y-Y)+x-p.x,c*(p.X-X)+d*(p.Y-Y)+y-p.y));
+  const cx=X-matrix[0]*x-matrix[1]*y, cy=Y-matrix[2]*x-matrix[3]*y;
+  return {matrix,cx,cy,errors};
+}
+
+// Huber loss is quadratic for small errors and linear for large ones.
+export function robustScore(errors) {
+  const cutoff=Math.max(2, 2.5*median(errors));
+  return Math.sqrt(errors.reduce((sum,e)=>sum+(e<=cutoff ? e*e : cutoff*(2*e-cutoff)),0)/errors.length);
+}
+
+export function solve(points, code, width, height, affine=false, robust=true) {
+  const crs=proj4('EPSG:4326',code);
+  const samples=points.map(p=>{
+    const [x,y]=GeoFit.xy(p,width,height);
+    const [X,Y]=crs.forward([p.target.lon,p.target.lat]);
+    if (!Number.isFinite(X)||!Number.isFinite(Y)) throw new Error(t('Zielpunkt nicht projizierbar.'));
+    return {x,y,X,Y};
+  });
+  const weights=samples.map(()=>1);
+  let fit=regress(samples,weights,affine);
+  if (!fit) return null;
+  if (robust && samples.length >= (affine ? 5 : 4)) {
+    // A bad corner point can have high leverage but a small residual.
+    // Seed reweighting from a single deletion if it improves the consensus.
+    if (samples.length<=40 && Math.max(...fit.errors)>2) {
+      let best=robustScore(fit.errors);
+      for (let i=0;i<samples.length;i++) {
+        weights[i]=0;
+        const trial=regress(samples,weights,affine);
+        weights[i]=1;
+        if (trial && robustScore(trial.errors)<best) {
+          fit=trial;
+          best=robustScore(fit.errors);
+        }
+      }
+    }
+    for (let pass=0;pass<6;pass++) {
+      const cutoff=Math.max(1.5, 2.5*median(fit.errors));
+      const next=fit.errors.map(e=>e<=cutoff ? 1 : (cutoff/e)**2);
+      const updated=regress(samples,next,affine);
+      if (!updated) break;
+      fit=updated;
+      if (next.every(w=>w===1)) break;
+    }
+  }
+  const {matrix,cx,cy,errors}=fit;
+  const scale=Math.hypot(matrix[0],matrix[2]);
+  const g={matrix,cx,cy,hw:scale*width/2,hh:scale*height/2,rot:Math.atan2(matrix[2],matrix[0]),affine};
+  return {g,score:robustScore(errors)};
+}

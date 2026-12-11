@@ -43,6 +43,8 @@
     th { font-weight: 600; }
     .point-number { width: 28px; } .point-fit { width: 36px; } .point-actions { width: 72px; }
     #pointList .icon { width: 30px; flex-basis: 30px; height: 30px; }
+    #sidebar .stack { grid-template-columns: minmax(0, 1fr); }
+    #projectionChoice { min-width: 0; font-size: 13px; border: 1px solid #aeb5bc; border-radius: 4px; background: white; color: #20252a; }
     #metrics { font-size: 12px; line-height: 1.6; margin: 8px 0; white-space: pre-line; }
     #automationInfo { line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; margin: 8px 0; }
     #searchAvailability { font-size: 12px; line-height: 1.45; color: #555; overflow-wrap: anywhere; }

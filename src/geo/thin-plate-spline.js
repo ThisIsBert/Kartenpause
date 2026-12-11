@@ -100,9 +100,9 @@ function assertNoFolds(transform) {
 export const ThinPlateSpline = {
   minimumPoints: 6,
 
-  fitResiduals(points, width, height, basePredict, regularization = 1e-8) {
+  fitResiduals(points, width, height, basePredict, regularization = 1e-8, validating = false) {
     const fitPoints = points.filter(point => point.fit);
-    if (fitPoints.length < this.minimumPoints) {
+    if (fitPoints.length < this.minimumPoints - (validating ? 1 : 0)) {
       throw new Error(tr`Mindestens ${this.minimumPoints} aktive Fit-Punkte für die TPS-Korrektur erforderlich.`);
     }
     const warning = GeoFit.distribution(points, width, height);
@@ -135,30 +135,6 @@ export const ThinPlateSpline = {
 
     assertNoFolds(transform);
 
-    const rows = points.map(point => {
-      try {
-        const predicted = transform(point.source.u, point.source.v);
-        return { id: point.id, fit: point.fit, predicted, error: GeoFit.distance(predicted, point.target) };
-      } catch (_) {
-        return { id: point.id, fit: point.fit, predicted: null, error: Infinity };
-      }
-    });
-    const statistics = selected => {
-      if (!selected.length) return null;
-      return {
-        count: selected.length,
-        rms: Math.sqrt(selected.reduce((sum, row) => sum + row.error ** 2, 0) / selected.length),
-        mean: selected.reduce((sum, row) => sum + row.error, 0) / selected.length,
-        max: Math.max(...selected.map(row => row.error))
-      };
-    };
-
-    return {
-      regularization,
-      transform,
-      rows,
-      fit: statistics(rows.filter(row => row.fit)),
-      control: statistics(rows.filter(row => !row.fit))
-    };
+    return {regularization, transform};
   }
 };

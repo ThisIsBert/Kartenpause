@@ -142,7 +142,9 @@ Auswahl und Umrissberechnung laufen im Hintergrund auf der Originalauflösung. D
 
 - `index.html` enthält die semantische Oberfläche.
 - `src/main.js` verbindet Oberfläche, Karten und Projektdateien.
-- `src/geo/geo-fit.js` bewertet die Anpassung fester Projektionen.
+- `src/geo/geo-fit.js` berechnet die robuste Ähnlichkeits- und affine Transformation.
+- `src/geo/automatic-fit.js` vergleicht die Modelle per Kreuzvalidierung.
+- `src/geo/adaptive-mesh.js` verfeinert das sichtbare Dreiecksnetz.
 - `src/geo/projection-search.js` optimiert freie Projektionsparameter.
 - `src/geo/thin-plate-spline.js` korrigiert lokale Restabweichungen auf Grundlage des besten Projektionsmodells.
 - `src/styles.css` enthält das Layout und die Kartendarstellung.
@@ -161,13 +163,21 @@ GitHub Actions prüft jeden Push und Pull Request. Pushes auf `main` bauen die A
 
 ## Automatische Anpassung
 
-Der einzige Anpassungsbutton arbeitet in bis zu drei Stufen:
+**Anpassen** erkennt die Projektion der Vorlage automatisch. Bei bekannter Projektion lässt sie sich im Auswahlfeld vorgeben. Ein Eintrag mit „variabel“ beschränkt die Suche auf eine Projektionsfamilie. Die Software bestimmt deren Parameter aus den Punkten. Die Berechnung läuft in einem Web Worker. **Suche abbrechen** behält die bisherige Ausrichtung bei.
 
-1. feste Projektionsmodelle vergleichen;
-2. ab vier Fit-Punkten freie Projektionsparameter optimieren;
-3. ab sechs gut verteilten Fit-Punkten TPS ergänzen, falls der verbleibende Fehler für die Bildgröße zu groß ist.
+- Ab drei aktiven Punktpaaren vergleicht Kartenpause feste Projektionen mit Verschiebung, Drehung und einheitlichem Maßstab. Zum Angebot gehören auch Miller, Eckert VI, Lambert CEA und Gall-Peters.
+- Ab vier Punkten kommen affine Anpassungen für feste Projektionen hinzu. Sie gleichen unterschiedliche Maßstäbe in beiden Achsen und Scherung aus. Ebenfalls ab vier Punkten beginnt die Suche nach freien Projektionsparametern. Ab sechs Punkten kombiniert Kartenpause diese Suche mit der affinen Anpassung.
+- Ab sechs gut verteilten Punkten und mehr als einem halben Pixel Restfehler prüft Kartenpause vier Glättungsstärken für eine lokale Thin-Plate-Spline-Korrektur (TPS). Sie muss den Vorhersagefehler bei der Kreuzvalidierung senken und die Prüfung auf umgeklappte Bildbereiche bestehen.
 
-TPS korrigiert nur die Restabweichung des besten Projektionsmodells. So bleibt die Extrapolation außerhalb der Referenzpunkte stabiler als bei einer rein geometrischen TPS-Transformation. Projektdateien der Versionen 1 und 2 bleiben ladbar; neue Projekte verwenden Version 3 und speichern die gewählte Transformationsstufe.
+### Genauigkeit einschätzen
+
+Die **Kreuzvalidierung** zeigt den quadratischen Mittelwert (RMS) der Vorhersagefehler in Pixeln des Originalbilds. Kartenpause lässt bis einschließlich zwölf Punkte jeweils einzeln weg, bei größeren Punktzahlen in sechs Gruppen. In jeder Runde berechnet das Programm die Ausrichtung und gegebenenfalls die Projektionsparameter aus den verbleibenden Punkten neu. Bei TPS entspricht die Pixelangabe der Restabweichung in der Ebene der gewählten Projektion, umgerechnet mit dem linearen Teil der Anpassung.
+
+Die Modellwahl gewichtet große Ausreißer schwächer und gibt einfacheren Modellen bei fast gleichen Ergebnissen den Vorzug. Der angezeigte RMS enthält alle ausgelassenen Punkte mit vollem Gewicht. Er dient der Orientierung, da dieselben Fehler auch zur Modellwahl beitragen. Für eine unabhängige Prüfung bei einigen gut verteilten Punkten den Haken **Fit** entfernen und neu anpassen. Diese Kontrollpunkte bleiben bei der Modellwahl und Korrektur vollständig außen vor.
+
+Bei ungewöhnlichen Abweichungen die Zuordnung des genannten Punkts prüfen. Gerade bei spärlich belegten Bildecken können auch korrekt gesetzte Punkte schwer vorherzusagen sein. Zusätzliche Punkte am Rand und im Inneren helfen. Beim Zoomen wird das Dreiecksnetz der sichtbaren Vorlage je nach Krümmung verfeinert. Die Punktaufnahme verwendet dasselbe Netz.
+
+Projektdateien der Versionen 1 bis 3 bleiben ladbar und behalten ihre gespeicherte Ausrichtung. Mit **Anpassen** lässt sich die neue Berechnung starten. Neue Dateien verwenden Version 4 und speichern auch die Transformationsmatrix, die Projektionsauswahl, die Kreuzvalidierung und gegebenenfalls die TPS-Glättung.
 
 ## Testkarten
 
