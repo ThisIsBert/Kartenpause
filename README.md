@@ -167,17 +167,24 @@ GitHub Actions prüft jeden Push und Pull Request. Pushes auf `main` bauen die A
 
 - Ab drei aktiven Punktpaaren vergleicht Kartenpause feste Projektionen mit Verschiebung, Drehung und einheitlichem Maßstab. Zum Angebot gehören auch Miller, Eckert VI, Lambert CEA und Gall-Peters.
 - Ab vier Punkten kommen affine Anpassungen für feste Projektionen hinzu. Sie gleichen unterschiedliche Maßstäbe in beiden Achsen und Scherung aus. Ebenfalls ab vier Punkten beginnt die Suche nach freien Projektionsparametern. Ab sechs Punkten kombiniert Kartenpause diese Suche mit der affinen Anpassung.
-- Ab sechs gut verteilten Punkten und mehr als einem halben Pixel Restfehler prüft Kartenpause vier Glättungsstärken für eine lokale Thin-Plate-Spline-Korrektur (TPS). Sie muss den Vorhersagefehler bei der Kreuzvalidierung senken und die Prüfung auf umgeklappte Bildbereiche bestehen.
+
+**Lokale Entzerrung** lässt sich unabhängig von der Projektion wählen. **Anpassen** wendet beide Einstellungen an.
+
+- **Automatisch** prüft ab sechs gut verteilten Punkten und mehr als einem halben Pixel globalem Restfehler eine Thin-Plate-Spline-Korrektur (TPS). Für die vier besten globalen Modelle und gegebenenfalls das beste Modell mit fester Projektion vergleicht Kartenpause fünf Glättungen von λ = 0,1 (stark geglättet) bis 0,00000001 (praktisch passpunktgenau).
+- **Passpunktgenau** bindet die Vorlage an alle aktiven Punkte (λ = 0,00000001). Das eignet sich zum Beispiel für eindeutig identifizierte Gebäude auf einem verzerrten Stadtplan. Falsch gesetzte Punkte verziehen dabei auch die Umgebung. Mindestens sechs gut verteilte Punkte sind erforderlich. Bei instabiler Berechnung oder erkannten Faltungen erscheint eine Fehlermeldung.
+- **Aus** verwendet nur die globale Ausrichtung.
 
 ### Genauigkeit einschätzen
 
 Die **Kreuzvalidierung** zeigt den quadratischen Mittelwert (RMS) der Vorhersagefehler in Pixeln des Originalbilds. Kartenpause lässt bis einschließlich zwölf Punkte jeweils einzeln weg, bei größeren Punktzahlen in sechs Gruppen. In jeder Runde berechnet das Programm die Ausrichtung und gegebenenfalls die Projektionsparameter aus den verbleibenden Punkten neu. Bei TPS entspricht die Pixelangabe der Restabweichung in der Ebene der gewählten Projektion, umgerechnet mit dem linearen Teil der Anpassung.
 
-Die Modellwahl gewichtet große Ausreißer schwächer und gibt einfacheren Modellen bei fast gleichen Ergebnissen den Vorzug. Der angezeigte RMS enthält alle ausgelassenen Punkte mit vollem Gewicht. Er dient der Orientierung, da dieselben Fehler auch zur Modellwahl beitragen. Für eine unabhängige Prüfung bei einigen gut verteilten Punkten den Haken **Fit** entfernen und neu anpassen. Diese Kontrollpunkte bleiben bei der Modellwahl und Korrektur vollständig außen vor.
+Bei der Wahl der Entzerrung zählen Vorhersagen außerhalb der konvexen Hülle der jeweils übrigen Punkte mit einem Viertel des Gewichts. Einzelne sehr große Abweichungen werden für den Vergleich begrenzt. Die gewichtete Vorhersage muss sich um mehr als 0,1 Pixel verbessern. Unter den geeigneten Varianten zählt zusätzlich der Restfehler an den gesetzten Punkten mit dem Faktor 0,15. Bei fast gleichen Ergebnissen bevorzugt die Suche einfachere Modelle.
+
+Der angezeigte RMS enthält alle ausgelassenen Punkte mit vollem Gewicht. Der Vergleich **ohne → mit Entzerrung** bezieht sich auf dieselbe Projektion. Der RMS kann steigen, wenn sich die Vorhersage im Inneren verbessert und am Rand verschlechtert. Sind einzelne Teilanpassungen instabil, kann bei manueller Entzerrung die Kreuzvalidierung fehlen. Ein kleiner Fehler an den gesetzten Punkten garantiert keine präzise Lage dazwischen. Für eine unabhängige Prüfung bei einigen gut verteilten Punkten den Haken **Fit** entfernen und neu anpassen. Diese Kontrollpunkte bleiben bei der Modellwahl und Korrektur vollständig außen vor.
 
 Bei ungewöhnlichen Abweichungen die Zuordnung des genannten Punkts prüfen. Gerade bei spärlich belegten Bildecken können auch korrekt gesetzte Punkte schwer vorherzusagen sein. Zusätzliche Punkte am Rand und im Inneren helfen. Beim Zoomen wird das Dreiecksnetz der sichtbaren Vorlage je nach Krümmung verfeinert. Die Punktaufnahme verwendet dasselbe Netz.
 
-Projektdateien der Versionen 1 bis 3 bleiben ladbar und behalten ihre gespeicherte Ausrichtung. Mit **Anpassen** lässt sich die neue Berechnung starten. Neue Dateien verwenden Version 4 und speichern auch die Transformationsmatrix, die Projektionsauswahl, die Kreuzvalidierung und gegebenenfalls die TPS-Glättung.
+Projektdateien der Versionen 1 bis 4 behalten beim Laden ihre gespeicherte Ausrichtung einschließlich der bisherigen Glättung. Neue Dateien verwenden weiterhin Version 4. Die Auswahl der lokalen Entzerrung wird getrennt von der berechneten Ausrichtung gespeichert. Fehlt diese Auswahl in einer älteren Datei, gilt **Automatisch** für die nächste Berechnung mit **Anpassen**.
 
 ## Testkarten
 

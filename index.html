@@ -67,6 +67,13 @@
       <select id="projectionChoice" aria-label="Projektion der Vorlage">
         <option value="">Projektion automatisch erkennen</option>
       </select>
+      <label class="local-fit">Lokale Entzerrung
+        <select id="tpsMode">
+          <option value="auto">Automatisch</option>
+          <option value="exact">Passpunktgenau</option>
+          <option value="off">Aus</option>
+        </select>
+      </label>
       <button id="fitCrs"><i data-lucide="crosshair"></i> Anpassen</button>
       <button id="cancelSearch" hidden><i data-lucide="x"></i> Suche abbrechen</button>
     </div>

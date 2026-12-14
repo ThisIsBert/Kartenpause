@@ -108,6 +108,54 @@ test('eskaliert bei lokalen Verzerrungen automatisch zu TPS', async ({ page }) =
   await expect(page.locator('#pointList tr')).toHaveCount(16);
 });
 
+test('Lokale Entzerrung bleibt unabhängig von der Projektion und gespeicherten Geometrie', async ({page}) => {
+  test.setTimeout(150_000);
+  const mode=page.locator('#tpsMode'), metrics=page.locator('#metrics');
+  await openApp(page);
+  await loadSyntheticProject(page);
+  await expect(mode).toHaveValue('auto');
+  await page.locator('#projectionChoice').selectOption('EPSG:4326');
+  await mode.selectOption('exact');
+  await page.locator('#fitCrs').click();
+  await expect(page.locator('#notice')).toContainText('Mindestens 6');
+  await expect(metrics).toContainText('Lokale Entzerrung aus');
+  await loadSyntheticProject(page,'smooth');
+  await expect(mode).toHaveValue('auto');
+  for (const value of ['exact','off','auto']) {
+    // Version 3 has no projection choice and resets the selection on load.
+    await page.locator('#projectionChoice').selectOption('EPSG:4326');
+    await mode.selectOption(value);
+    await page.locator('#fitCrs').click();
+    await expect(page.locator('#fitCrs')).toBeEnabled({timeout:45_000});
+    if (value==='exact') await expect(metrics).toContainText('passpunktgenau');
+    if (value==='off') await expect(metrics).toContainText('Lokale Entzerrung aus');
+    else await expect(metrics).toContainText('ohne → mit Entzerrung');
+    const before=await metrics.innerText();
+    const download=page.waitForEvent('download');
+    await page.locator('#saveProject').click();
+    const saved=await (await download).path();
+    await mode.selectOption(value==='auto'?'off':'auto');
+    await page.locator('#projectFile').setInputFiles(saved);
+    await expect(mode).toHaveValue(value);
+    await expect(page.locator('#projectionChoice')).toHaveValue('EPSG:4326');
+    await expect(metrics).toHaveText(before);
+    if (value==='exact') {
+      const data=JSON.parse(await require('node:fs/promises').readFile(saved,'utf8'));
+      expect(data.alignment.tpsRegularization).toBe(1e-8);
+      delete data.alignment.tpsMode;
+      delete data.alignment.diagnostics.globalRms;
+      for (const version of [4,3]) {
+        await mode.selectOption('off');
+        await page.locator('#projectFile').setInputFiles({
+          name:'legacy.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...data,version}))
+        });
+        await expect(mode).toHaveValue('auto');
+        await expect(metrics).toContainText('passpunktgenau');
+      }
+    }
+  }
+});
+
 test('Originalbild zoomt ohne seitlichen Versatz', async ({ page }) => {
   await openApp(page);
   await loadSyntheticProject(page);

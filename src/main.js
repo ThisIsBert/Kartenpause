@@ -61,7 +61,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
     let fitted = false, alignmentDirty = false, imageLoadVersion = 0, cancelFit = null;
     let transformMode = 'projection', tpsCorrection = null;
     let currentCrsIndex = 3, rotation = 0, renderMesh = 20;
-    const ui = Object.fromEntries(['projectionChoice','workspace','showSource','showResiduals','sourceFit','addPoint','cancelPoint','clearPoints','captureStatus','pointList','metrics','fitCrs','automationInfo','saveProject','loadProject','projectFile','notice','renderNote','alignmentLabel','cancelSearch'].map(id => [id, document.getElementById(id)]));
+    const ui = Object.fromEntries(['projectionChoice','tpsMode','workspace','showSource','showResiduals','sourceFit','addPoint','cancelPoint','clearPoints','captureStatus','pointList','metrics','fitCrs','automationInfo','saveProject','loadProject','projectFile','notice','renderNote','alignmentLabel','cancelSearch'].map(id => [id, document.getElementById(id)]));
     const choices = [
       ...fixedProjections,
       ...Object.entries(ProjectionSearch.names).map(([family,label])=>({code:'CUSTOM:'+family,label,variable:true}))
@@ -223,7 +223,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       for (const id of ['opacity', 'showRaster', 'pixelView']) document.getElementById(id).disabled = !image || !fitted;
       bindAttribute(document.getElementById('rasterControls'), 'title', () => fitted ? t('Darstellung der Karte/Vorlage') : t('Karte/Vorlage zuerst mit dem Werkzeug „Karte/Vorlage einpassen“ zuweisen'));
       const enough = points.filter(p => p.fit).length >= 3;
-      ui.projectionChoice.disabled = busy || !!capture;
+      ui.projectionChoice.disabled = ui.tpsMode.disabled = busy || !!capture;
       ui.addPoint.disabled = !image || busy || !!capture;
       ui.clearPoints.disabled = !points.length || busy;
       ui.fitCrs.disabled = !image || !enough || busy || !!capture;
@@ -286,12 +286,20 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       const lines = [];
       if (evaluation?.fit) {
         lines.push(t(currentCrs().label)+(geometry.affine ? t(' · affin') : ''));
-        if (tpsCorrection) lines.push(tr`Lokale Korrektur mit ${evaluation.fit.count} Stützpunkten`);
+        const lambda=tpsCorrection?.regularization;
+        if (lambda==null) lines.push(t('Lokale Entzerrung aus'));
+        else if (lambda<=1e-8) lines.push(t('Lokale Entzerrung passpunktgenau'));
+        else if (lambda>=.1) lines.push(t('Lokale Entzerrung · starke Glättung'));
+        else if (lambda>=.01) lines.push(t('Lokale Entzerrung · mittlere Glättung'));
+        else if (lambda>=.001) lines.push(t('Lokale Entzerrung · leichte Glättung'));
+        else lines.push(t('Lokale Entzerrung · kaum geglättet'));
         lines.push(tr`Fit (${evaluation.fit.count}): RMS ${formatDistance(evaluation.fit.rms)}
 Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evaluation.fit.max)}`);
       }
       if (evaluation && diagnostics) {
-        lines.push(tr`Kreuzvalidierung (RMS) · ${diagnostics.rms.toFixed(2)} px`);
+        if (tpsCorrection && diagnostics.globalRms!=null)
+          lines.push(tr`Kreuzvalidierung (RMS) ohne → mit Entzerrung\n${diagnostics.globalRms.toFixed(2)} → ${diagnostics.rms.toFixed(2)} px`);
+        else lines.push(tr`Kreuzvalidierung (RMS) · ${diagnostics.rms.toFixed(2)} px`);
         if (diagnostics.outlier) lines.push(tr`Punkt ${diagnostics.outlier} prüfen. Ungewöhnlich große Abweichung.`);
         if (diagnostics.corner>=0) lines.push([
           t('Oben links fehlen Referenzpunkte.'),t('Oben rechts fehlen Referenzpunkte.'),
@@ -399,7 +407,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
             else if (data.result) resolve(data.result);
             else bindText(ui.automationInfo,()=>tr`Projektionen prüfen · ${data.index}/${data.total}`);
           };
-          worker.postMessage({points,width:image.naturalWidth,height:image.naturalHeight,choice:ui.projectionChoice.value});
+          worker.postMessage({points,width:image.naturalWidth,height:image.naturalHeight,choice:ui.projectionChoice.value,tpsMode:ui.tpsMode.value});
         });
         const def=result.model ? ProjectionSearch.definition(result.model) : result.code;
         const prepared=prepareGeometry(result.g,def,image,points,result.smoothing);
@@ -429,7 +437,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
       if (!image || !fitted || alignmentDirty || busy || capture) return;
       const viewCenter = map.getCenter().wrap();
       const project = { format: 'pixelkarte-georeferenzierung', version: 4, image: { name: imageName, data: imageData }, points, alignment: {
-        matrix:matrixFor(geometry,image.naturalWidth), affine:!!geometry.affine,
+        matrix:matrixFor(geometry,image.naturalWidth), affine:!!geometry.affine, tpsMode:ui.tpsMode.value,
         choice:ui.projectionChoice.value, diagnostics, method: transformMode, code: currentCrs().code, projection: currentCrs().model, center: { lat: imageCenter.lat, lon: imageCenter.lng }, halfWidth: halfWidthSource, rotation, tpsRegularization: transformMode === 'projection+tps' ? tpsCorrection.regularization : undefined }, view: { center: { lat: Math.max(-85,Math.min(85,viewCenter.lat)), lon: viewCenter.lng }, zoom: map.getZoom(), basemap: els.basemap.value, opacity: Number(els.opacity.value), mesh: renderMesh, showSource: ui.showSource.checked, showResiduals: ui.showResiduals.checked } };
       const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a'); link.href = url; link.download = imageName.replace(/\.[^.]+$/, '') + '.georeferenzierung.json'; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -455,6 +463,10 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
           throw new Error(t('Ungültige Ausrichtung.'));
         invertMatrix(a.matrix);
         const report=a.diagnostics;
+        if (a.tpsMode!==undefined && !['auto','exact','off'].includes(a.tpsMode))
+          throw new Error(t('Unbekannte Transformationsmethode.'));
+        if (report?.globalRms!=null && (!finite(report.globalRms) || report.globalRms<0))
+          throw new Error(t('Ungültige Ausrichtung.'));
         if (report!=null && (!finite(report.rms) || report.rms<0 || ![-1,0,1,2,3].includes(report.corner) ||
             (report.outlier!=null && !ids.has(report.outlier)))) throw new Error(t('Ungültige Ausrichtung.'));
       }
@@ -489,6 +501,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
         points=refs;
         nextPointId=points.reduce((m,p)=>Math.max(m,p.id+1),1);
         ui.projectionChoice.value=data.version===4?a.choice:'';
+        ui.tpsMode.value=data.version===4 ? a.tpsMode??'auto' : 'auto';
         applyGeometry(a.code,a.projection,prepared,data.version===4?a.diagnostics:null);
         renderMesh=v.mesh;
         els.opacity.value = v.opacity; bindText(els.opacityValue, () => v.opacity+' %');
@@ -516,6 +529,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
         const data = await readDataUrl(file), img = await decodeImage(data);
         if (version !== imageLoadVersion) return;
         capture = null; points = []; nextPointId = 1; installImage(img,data,file.name);
+        ui.tpsMode.value='auto';
         ui.projectionChoice.value=''; geometry=null; imageCenter = map.getCenter(); halfWidthSource = null; rotation = 0; currentCrsIndex = 3;
         invalidateResults(); updateCapture(); bindText(ui.notice, () => ''); refresh();
       } catch (err) { showError(err); }
@@ -565,6 +579,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
         ({ image, imageName, imageData, points, nextPointId, fitted, alignmentDirty, transformMode, tpsCorrection,
           currentCrsIndex, rotation, renderMesh, imageCenter, halfWidthSource, geometry, diagnostics } = previous);
         ui.projectionChoice.value=previous.choice;
+        ui.tpsMode.value=previous.tpsMode;
         capture = null;
         candidates.splice(0, candidates.length, ...previous.candidates);
         for (const entry of candidates) if (entry.def) proj4.defs(entry.code, entry.def);
@@ -608,7 +623,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
       onModeChange(active) {
         if (!active) georeferenceSnapshot = {
           image, imageName, imageData, points: structuredClone(points), nextPointId, fitted, alignmentDirty,
-          transformMode, tpsCorrection, currentCrsIndex, rotation, renderMesh, imageCenter, halfWidthSource,
+          transformMode, tpsCorrection, currentCrsIndex, rotation, renderMesh, imageCenter, halfWidthSource, tpsMode:ui.tpsMode.value,
           geometry, diagnostics, choice:ui.projectionChoice.value, candidates: structuredClone(candidates), opacity: els.opacity.value, basemap: els.basemap.value,
           showRaster: document.getElementById('showRaster').checked, pixelView: document.getElementById('pixelView').checked,
           showSource: ui.showSource.checked, showResiduals: ui.showResiduals.checked,

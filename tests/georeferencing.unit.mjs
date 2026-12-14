@@ -6,6 +6,7 @@ import { evaluate, predictor, invertMatrix, matrixFor } from '../src/geo/geo-fit
 import { adaptiveMesh } from '../src/geo/adaptive-mesh.js';
 import { sourceFromTriangles } from '../src/geo/reference-capture.js';
 import { fixedProjections } from '../src/geo/projections.js';
+import { ThinPlateSpline } from '../src/geo/thin-plate-spline.js';
 
 const width=2000, height=1500;
 function mapPoints(stretch=1,shear=0,coords=[.1,.5,.9],code='EPSG:3857') {
@@ -71,6 +72,55 @@ test('new fixed projections are available for known templates',()=>{
     assert.equal(r.code,code);
     assert.ok(r.diagnostics.rms<.01);
   }
+});
+
+function warpedGrid(coords) {
+  const points=mapPoints(1,0,coords);
+  for (const {source,target} of points) {
+    target.lon+=Math.sin(Math.PI*source.u)*Math.sin(Math.PI*source.v);
+  }
+  return points;
+}
+
+function localFit(points,tpsMode) {
+  const r=automaticFit({points,width,height,choice:'EPSG:3857',tpsMode});
+  const base=predictor(r.g,r.code,width,height);
+  const transform=r.smoothing==null ? base :
+    ThinPlateSpline.fitResiduals(points,width,height,base,r.smoothing).transform;
+  return {...r,...evaluate(points,r.g,r.code,width,height,transform)};
+}
+
+test('smooth distortion improves on independent points, exact mode interpolates and off stays global',()=>{
+  const anchors=warpedGrid([.08,.36,.64,.92]);
+  const checks=warpedGrid([.22,.5,.78]).map(p=>({...p,fit:false,id:p.id+100}));
+  const points=[...anchors,...checks];
+  const off=localFit(points,'off'), auto=localFit(points,'auto'), exact=localFit(points,'exact');
+  assert.equal(off.smoothing,null);
+  assert.equal(exact.smoothing,1e-8);
+  assert.ok(exact.pixel.max<.001);
+  assert.ok(auto.smoothing>0);
+  assert.ok(auto.diagnostics.rms<auto.diagnostics.globalRms);
+  assert.ok(auto.control.rms<off.control.rms*.5);
+  assert.equal(auto.smoothing,localFit(anchors,'auto').smoothing);
+});
+
+test('a grossly wrong corner cannot be absorbed even on a smoothly warped grid',()=>{
+  const points=warpedGrid([.08,.36,.64,.92]);
+  points[0].target.lon+=4;
+  const r=localFit(points,'auto');
+  assert.equal(r.diagnostics.outlier,1);
+  assert.equal(r.smoothing,null);
+});
+
+test('forced interpolation still checks count, contradictory points and folds',()=>{
+  const points=mapPoints();
+  assert.throws(()=>localFit(points.slice(0,5),'exact'),/Mindestens 6/);
+  assert.equal(localFit(points,'exact').smoothing,1e-8);
+  const duplicate={...points[4],id:10,target:points[5].target};
+  assert.throws(()=>localFit([...points,duplicate],'exact'),/einpassen|stabil|umklappen/);
+  points[4].target.lon+=20;
+  assert.throws(()=>localFit(points,'exact'),/umklappen|zusammengefaltete/);
+  assert.equal(localFit(points,'auto').smoothing,null);
 });
 
 test('adaptive mesh subdivides curved regions and keeps picking accurate',()=>{
