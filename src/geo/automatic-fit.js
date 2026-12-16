@@ -158,7 +158,7 @@ function chooseCorrection(models,active,width,height,mode) {
   return winner;
 }
 
-export function automaticFit({points,width,height,choice='',tpsMode='auto'}, progress=()=>{}) {
+export function automaticFit({points,width,height,choice='',tpsMode='auto'}, progress=()=>{}, collect) {
   const active=points.filter(p=>p.fit);
   if (active.length<3) throw new Error(t('Mindestens drei aktive Fit-Punktpaare erforderlich.'));
   if (tpsMode==='exact' && active.length<ThinPlateSpline.minimumPoints)
@@ -182,6 +182,7 @@ export function automaticFit({points,width,height,choice='',tpsMode='auto'}, pro
       const extra=(spec.affine?2:0)+(spec.family?ProjectionSearch.keys(spec.family).length:0);
       const penalty=extra*.08+(choice ? 0 : zonePenalty(spec.code,fit.predict(.5,.5)));
       const rank=cv.score+penalty;
+      collect?.({code:fit.code,model:fit.model,g:fit.g,smoothing:null,rank,rms:fit.result.pixel.rms});
       const model={fit,folds,cv,rank,penalty,smoothing:null,global:cv};
       if (!spec.family && (!fixed || rank<fixed.rank)) fixed=model;
       models.push(model);

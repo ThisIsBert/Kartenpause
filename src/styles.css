@@ -25,6 +25,7 @@
     .map-panel { min-width: 0; min-height: 0; display: grid; grid-template-rows: 42px minmax(0, 1fr); }
     .panelbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid #ccc; background: #fff; font-size: 13px; }
     .panelbar span { font-size: 11px; min-width: 0; overflow-wrap: anywhere; text-align: right; }
+    #sourceFit { margin-left: auto; }
     #sourceMap { background: #e7eaed; height: 100%; }
     #sourcePanel { border-right: 1px solid #bbb; }
     .commands { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
@@ -45,6 +46,11 @@
     #pointList .icon { width: 30px; flex-basis: 30px; height: 30px; }
     #sidebar .stack { grid-template-columns: minmax(0, 1fr); }
     .local-fit { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px; font-size: 13px; }
+    #waterFit { min-width: 0; margin: 3px 0; padding: 6px 10px 9px; border: 1px solid #c8d6d3; border-radius: 6px; }
+    #waterFit legend { font-size: 13px; font-weight: 600; }
+    #waterFit div { display: flex; flex-wrap: wrap; gap: 3px 14px; }
+    #waterFit .check { margin: 2px 0; gap: 4px; cursor: pointer; }
+    #waterFit .hint { margin: 5px 0 0; font-size: 12px; }
     #projectionChoice, #tpsMode { min-width: 0; font-size: 13px; border: 1px solid #aeb5bc; border-radius: 4px; background: white; color: #20252a; }
     #metrics { font-size: 12px; line-height: 1.6; margin: 8px 0; white-space: pre-line; }
     #automationInfo { line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; margin: 8px 0; }

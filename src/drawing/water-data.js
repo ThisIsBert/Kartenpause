@@ -53,9 +53,8 @@ export function decodeWaterTile(buffer, tile, mode = 'ocean') {
   return polygons;
 }
 
-export async function loadWaterPolygons(object, mode, { signal, onProgress = () => {}, fetcher = fetch } = {}) {
+export async function fetchWaterTiles(makePlan, consume, { signal, onProgress = () => {}, fetcher = fetch } = {}) {
   signal?.throwIfAborted();
-  if (!['ocean', 'all'].includes(mode)) throw new Error(t('Unbekannte Wasserauswahl.'));
   const request = async (url, json = false) => {
     const response = await fetcher(url, { signal: AbortSignal.any([signal || new AbortController().signal, AbortSignal.timeout(30000)]) });
     if (!response.ok) throw new Error(tr`Wasserdaten konnten nicht geladen werden (HTTP ${response.status}).`);
@@ -66,9 +65,9 @@ export async function loadWaterPolygons(object, mode, { signal, onProgress = () 
     (metadata.minzoom !== undefined && (!Number.isInteger(metadata.minzoom) || metadata.minzoom < 0 || metadata.minzoom > metadata.maxzoom))) {
     throw new Error(t('Die Quelle liefert keine gültigen Wasserkacheln.'));
   }
-  const plan = waterTilePlan(object, { minzoom: metadata.minzoom ?? 0, maxzoom: Math.min(14, metadata.maxzoom) });
-  const polygons = [], template = new URL(metadata.tiles[0], WATER_SOURCE).href.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
-  let next = 0, finished = 0, vertices = 0;
+  const plan = makePlan({ minzoom: metadata.minzoom ?? 0, maxzoom: Math.min(14, metadata.maxzoom) });
+  const template = new URL(metadata.tiles[0], WATER_SOURCE).href.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
+  let next = 0, finished = 0;
   onProgress({ finished, total: plan.tiles.length, resolution: plan.resolution });
   await Promise.all(Array.from({ length: Math.min(4, plan.tiles.length) }, async () => {
     while (next < plan.tiles.length) {
@@ -76,14 +75,23 @@ export async function loadWaterPolygons(object, mode, { signal, onProgress = () 
       const tile = plan.tiles[next++];
       const y = metadata.scheme === 'tms' ? 2 ** tile.z - 1 - tile.y : tile.y;
       const url = template.replace(/\{z\}|\{x\}|\{y\}/g, key => ({ '{z}': tile.z, '{x}': tile.x, '{y}': y })[key]);
-      const decoded = decodeWaterTile(await request(url), tile, mode);
-      for (const polygon of decoded) {
-        vertices += polygon.reduce((sum, ring) => sum + ring.length, 0);
-        if (vertices > 500000) throw new Error(t('Die Wasserdaten sind zu umfangreich. Bitte die Fläche in kleinere Objekte aufteilen.'));
-        polygons.push(polygon);
-      }
+      consume(await request(url), tile);
       onProgress({ finished: ++finished, total: plan.tiles.length, resolution: plan.resolution });
     }
   }));
+  return plan;
+}
+
+export async function loadWaterPolygons(object, mode, options = {}) {
+  if (!['ocean', 'all'].includes(mode)) throw new Error(t('Unbekannte Wasserauswahl.'));
+  const polygons = [];
+  let vertices = 0;
+  const plan = await fetchWaterTiles(bounds => waterTilePlan(object, bounds), (buffer, tile) => {
+    for (const polygon of decodeWaterTile(buffer, tile, mode)) {
+      vertices += polygon.reduce((sum, ring) => sum + ring.length, 0);
+      if (vertices > 500000) throw new Error(t('Die Wasserdaten sind zu umfangreich. Bitte die Fläche in kleinere Objekte aufteilen.'));
+      polygons.push(polygon);
+    }
+  }, options);
   return { polygons, plan };
 }

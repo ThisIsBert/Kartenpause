@@ -74,7 +74,17 @@
           <option value="off">Aus</option>
         </select>
       </label>
+      <fieldset id="waterFit">
+        <legend>Gewässerabgleich · experimentell</legend>
+        <div>
+          <label class="check"><input type="checkbox" value="river" />Flüsse</label>
+          <label class="check"><input type="checkbox" value="coast" />Küsten</label>
+          <label class="check"><input type="checkbox" value="lake" />Seeufer</label>
+        </div>
+        <p class="hint">Bei Auswahl lädt die App Gewässerdaten von OpenFreeMap. Der Dienst erfährt den Kartenausschnitt. Bild und Punkte bleiben lokal.</p>
+      </fieldset>
       <button id="fitCrs"><i data-lucide="crosshair"></i> Anpassen</button>
+      <button id="compareFit" hidden></button>
       <button id="cancelSearch" hidden><i data-lucide="x"></i> Suche abbrechen</button>
     </div>
     <div id="automationInfo" role="status" aria-live="polite"></div>
@@ -92,7 +102,14 @@
 
   <main id="workspace">
     <div id="geoMap" aria-label="Karte zur Geodatensuche" hidden></div>
-    <section id="sourcePanel" class="map-panel"><div class="panelbar"><strong>Originalbild</strong><button id="sourceFit" class="icon" title="Ganzes Bild anzeigen" aria-label="Ganzes Bild anzeigen"><i data-lucide="scan"></i></button></div><div id="sourceMap" aria-label="Originalbild mit Referenzpunkten"></div></section>
+    <section id="sourcePanel" class="map-panel">
+      <div class="panelbar">
+        <strong>Originalbild</strong>
+        <button id="sourceFit" class="icon" title="Ganzes Bild anzeigen" aria-label="Ganzes Bild anzeigen"><i data-lucide="scan"></i></button>
+        <button id="closeSource" class="icon" title="Originalbild schließen" aria-label="Originalbild schließen"><i data-lucide="x"></i></button>
+      </div>
+      <div id="sourceMap" aria-label="Originalbild mit Referenzpunkten"></div>
+    </section>
     <section class="map-panel"><div class="panelbar"><strong>Basiskarte</strong><span id="alignmentLabel">Noch nicht angepasst</span><button id="zoomImage" class="icon" title="Auf die angepasste Vorlage zoomen" aria-label="Auf die angepasste Vorlage zoomen"><i data-lucide="scan"></i></button></div><div id="map" aria-label="Georeferenzierte Karte"></div></section>
   </main>
   <aside id="drawingSidebar" aria-label="Zeichenwerkzeuge" hidden>

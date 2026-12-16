@@ -11,7 +11,7 @@ export default defineConfig({
       'operation/union/UnaryUnionOp', 'operation/overlay/OverlayOp', 'operation/valid/IsValidOp',
       'algorithm/RobustLineIntersector', 'algorithm/InteriorPointArea',
       'algorithm/PointLocation', 'geom/Coordinate', 'geom/Envelope', 'index/strtree/STRtree'
-    ].map(path => `jsts/org/locationtech/jts/${path}.js`).concat('osmtogeojson')
+    ].map(path => `jsts/org/locationtech/jts/${path}.js`).concat('osmtogeojson', '@mapbox/vector-tile', 'pbf')
   },
   build: {
     outDir: 'dist'

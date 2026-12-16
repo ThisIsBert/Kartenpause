@@ -174,6 +174,20 @@ GitHub Actions prüft jeden Push und Pull Request. Pushes auf `main` bauen die A
 - **Passpunktgenau** bindet die Vorlage an alle aktiven Punkte (λ = 0,00000001). Das eignet sich zum Beispiel für eindeutig identifizierte Gebäude auf einem verzerrten Stadtplan. Falsch gesetzte Punkte verziehen dabei auch die Umgebung. Mindestens sechs gut verteilte Punkte sind erforderlich. Bei instabiler Berechnung oder erkannten Faltungen erscheint eine Fehlermeldung.
 - **Aus** verwendet nur die globale Ausrichtung.
 
+Über das **×** am Originalbild lässt sich die linke Ansicht schließen. **Originalbild anzeigen** öffnet sie wieder. Beim Ändern der Fit-Häkchen oder Löschen einzelner Punkte bleiben die Überlagerung und die Abweichungen der übrigen Punkte sichtbar. Sie beziehen sich bis zum nächsten **Anpassen** auf die bisherige Ausrichtung. Weitere Punkte lassen sich direkt in der Überlagerung setzen.
+
+### Gewässerabgleich ausprobieren
+
+Unter **Karte/Vorlage einpassen** eine gespeicherte Georeferenzierung laden oder mindestens drei Punktpaare setzen. Vor **Anpassen** bei **Gewässerabgleich · experimentell** die in der Vorlage erkennbaren Merkmale auswählen. Für Germania und Limes2 bieten sich **Flüsse** an, für Australien **Küsten**. **Seeufer** lassen sich unabhängig davon auswählen. Ohne Haken bleibt die bisherige Anpassung aktiv.
+
+Mit Gewässerabgleich lädt die App für den ungefähren Bildausschnitt Vektorkacheln von OpenFreeMap (OpenMapTiles, © OpenStreetMap-Mitwirkende). Anbieter sehen die angefragten Kacheln. Bild und Passpunkte werden lokal verarbeitet. Bei fehlenden Daten oder unzureichender Übereinstimmung zeigt die App einen Hinweis und verwendet die Anpassung aus den manuellen Punkten.
+
+Die Suche vergleicht plausible Projektionen anhand schmaler dunkler oder blauer Linien und der Farbübergänge am Ufer. **Lokale Entzerrung · Aus** beschränkt den Abgleich auf die Projektionswahl. Bei **Automatisch** prüft die App zusätzlich geglättete TPS-Varianten mit bis zu 96 automatisch erkannten Stützpunkten. Bei **Passpunktgenau** müssen die manuellen Fit-Punkte weiterhin getroffen werden. Ein Teil der Gewässerabschnitte bleibt bei der Suche nach Stützpunkten ausgespart und dient zum Vergleich der Ergebnisse. Der Abgleich kann sich bei historischen Ufern, nahe gelegenen Straßen oder ähnlichen Farben irren.
+
+Für **Küsten** schätzt die App die typische Meeresfarbe aus Bildproben auf der Wasserseite. Wenn sich diese Farbe ausreichend vom Land unterscheidet, prüft sie den Übergang in drei Abständen quer zur Küste. Das hilft auch bei weißem Meer und schwach schattiertem Land. Bei wechselnden Wasserfarben oder schwacher Trennung bleibt der allgemeine Kantenvergleich aktiv. Im Landesinneren können weitere manuelle Passpunkte nötig sein.
+
+Nach einem erfolgreichen Abgleich wechselt die Schaltfläche unter **Anpassen** zwischen beiden Ergebnissen. **Speichern** übernimmt die gerade angezeigte Variante. Die zusätzlichen Stützpunkte bleiben getrennt von der manuellen Liste und werden bei jedem neuen Abgleich neu ermittelt. Kontrollpunkte ohne Fit-Haken fließen auch hier nicht in die Suche ein. Die Kreuzvalidierung der ursprünglichen Passpunktanpassung ist in der Vergleichsansicht ohne Gewässerabgleich sichtbar.
+
 ### Genauigkeit einschätzen
 
 Die **Kreuzvalidierung** zeigt den quadratischen Mittelwert (RMS) der Vorhersagefehler in Pixeln des Originalbilds. Kartenpause lässt bis einschließlich zwölf Punkte jeweils einzeln weg, bei größeren Punktzahlen in sechs Gruppen. In jeder Runde berechnet das Programm die Ausrichtung und gegebenenfalls die Projektionsparameter aus den verbleibenden Punkten neu. Bei TPS entspricht die Pixelangabe der Restabweichung in der Ebene der gewählten Projektion, umgerechnet mit dem linearen Teil der Anpassung.
@@ -184,7 +198,7 @@ Der angezeigte RMS enthält alle ausgelassenen Punkte mit vollem Gewicht. Der Ve
 
 Bei ungewöhnlichen Abweichungen die Zuordnung des genannten Punkts prüfen. Gerade bei spärlich belegten Bildecken können auch korrekt gesetzte Punkte schwer vorherzusagen sein. Zusätzliche Punkte am Rand und im Inneren helfen. Beim Zoomen wird das Dreiecksnetz der sichtbaren Vorlage je nach Krümmung verfeinert. Die Punktaufnahme verwendet dasselbe Netz.
 
-Projektdateien der Versionen 1 bis 4 behalten beim Laden ihre gespeicherte Ausrichtung einschließlich der bisherigen Glättung. Neue Dateien verwenden weiterhin Version 4. Die Auswahl der lokalen Entzerrung wird getrennt von der berechneten Ausrichtung gespeichert. Fehlt diese Auswahl in einer älteren Datei, gilt **Automatisch** für die nächste Berechnung mit **Anpassen**.
+Projektdateien der Versionen 1 bis 4 behalten beim Laden ihre gespeicherte Ausrichtung einschließlich der bisherigen Glättung. Neue Dateien ohne Gewässerabgleich verwenden Version 4. Ergebnisse mit Gewässerabgleich verwenden Version 5 und enthalten die zusätzlichen Stützpunkte, damit die Entzerrung beim Laden ohne erneute Suche verfügbar ist. Die Auswahl der lokalen Entzerrung wird getrennt von der berechneten Ausrichtung gespeichert. Fehlt diese Auswahl in einer älteren Datei, gilt **Automatisch** für die nächste Berechnung mit **Anpassen**.
 
 ## Testkarten
 

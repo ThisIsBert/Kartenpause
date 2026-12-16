@@ -14,6 +14,32 @@ test.afterAll(async () => {
   if (server) await server.close();
 });
 
+test('Überlagerung bleibt nach Fit-Wechsel und Löschen ohne Originalbild nutzbar', async ({ page }) => {
+  await openApp(page);
+  await loadSyntheticProject(page);
+  const overlay = page.locator('.leaflet-warped-image-layer');
+  const rows = page.locator('#pointList tr');
+  await page.locator('#closeSource').click();
+  await expect(page.locator('#sourcePanel')).toBeHidden();
+  await expect(page.locator('#showSource')).not.toBeChecked();
+  await rows.first().locator('input').uncheck();
+  await expect.poll(() => paintedPixels(overlay)).toBeGreaterThan(1000);
+  await expect(page.locator('#saveProject')).toBeDisabled();
+  await rows.last().locator('button').last().click();
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first()).toContainText('px');
+  await expect.poll(() => paintedPixels(overlay)).toBeGreaterThan(1000);
+  await page.locator('#addPoint').click();
+  await expect(page.locator('#sourcePanel')).toBeHidden();
+  await expect(page.locator('body')).toHaveClass(/capture-overlay/);
+  await page.locator('#cancelPoint').click();
+  await page.locator('#showSource').check();
+  await expect(page.locator('#sourcePanel')).toBeVisible();
+  await page.locator('#projectionChoice').selectOption('EPSG:4326');
+  await page.locator('#fitCrs').click();
+  await expect(page.locator('#saveProject')).toBeEnabled();
+});
+
 test('vereinfachter Georeferenzierungs-Workflow', async ({ page }) => {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));

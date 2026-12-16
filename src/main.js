@@ -19,6 +19,7 @@ import { fixedProjections } from './geo/projections.js';
 import { adaptiveMesh } from './geo/adaptive-mesh.js';
 import { ProjectionSearch } from './geo/projection-search.js';
 import { ThinPlateSpline } from './geo/thin-plate-spline.js';
+import { validWaterFit } from './geo/water-fit.js';
 import './styles.css';
 import { setupWorkspace } from './workspace.js';
 import { createDrawingEditor } from './drawing/editor.js';
@@ -90,7 +91,15 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
 
     function currentCrs() { return candidates[currentCrsIndex]; }
 
-    let geometry = null, diagnostics = null;
+    let geometry = null, diagnostics = null, comparison = null;
+    const waterFit = document.getElementById('waterFit');
+    const closeSource = document.getElementById('closeSource');
+    const compareFit = document.getElementById('compareFit');
+    const waterOptions = Array.from(waterFit.querySelectorAll('input'));
+    const selectedWater = () => waterOptions.filter(el=>el.checked).map(el=>el.value);
+    function selectWater(types=[]) {
+      for (const el of waterOptions) el.checked=types.includes(el.value);
+    }
 
     function uvToLatLng(u,v,g=geometry) {
       const point = (tpsCorrection?.transform || g.predict)(u,v);
@@ -224,18 +233,23 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       bindAttribute(document.getElementById('rasterControls'), 'title', () => fitted ? t('Darstellung der Karte/Vorlage') : t('Karte/Vorlage zuerst mit dem Werkzeug „Karte/Vorlage einpassen“ zuweisen'));
       const enough = points.filter(p => p.fit).length >= 3;
       ui.projectionChoice.disabled = ui.tpsMode.disabled = busy || !!capture;
+      waterFit.disabled = busy || !!capture;
+      compareFit.hidden = !comparison;
+      compareFit.disabled = busy || !!capture;
+      bindText(compareFit,()=>geometry?.water ? t('Ohne Gewässerabgleich anzeigen') : t('Mit Gewässerabgleich anzeigen'));
       ui.addPoint.disabled = !image || busy || !!capture;
       ui.clearPoints.disabled = !points.length || busy;
       ui.fitCrs.disabled = !image || !enough || busy || !!capture;
       ui.cancelSearch.hidden = !busy || !cancelFit; ui.cancelSearch.disabled = !busy || !cancelFit;
       ui.saveProject.disabled = !image || !fitted || alignmentDirty || busy || !!capture;
-      ui.showSource.disabled = busy || !!capture;
+      closeSource.disabled = ui.showSource.disabled = busy || !!capture;
       ui.sourceFit.disabled = !image || busy;
       document.getElementById('zoomImage').disabled = !image || !fitted || busy;
       ui.cancelPoint.hidden = !capture;
       bindText(ui.alignmentLabel, () => alignmentDirty ? t('Anpassung aktualisieren') : fitted ? t('Automatisch angepasst') : t('Noch nicht angepasst'));
     }
     function invalidateResults({ keepAlignment = false } = {}) {
+      comparison = null;
       diagnostics = null;
       alignmentDirty = keepAlignment && fitted;
       if (!alignmentDirty) { fitted = false; transformMode = 'projection'; tpsCorrection = null; }
@@ -248,7 +262,7 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
     function renderPoints() {
       sourceMarks.clearLayers(); targetMarks.clearLayers(); residualMarks.clearLayers(); ui.pointList.replaceChildren();
       let evaluation = null;
-      if (image && fitted && !alignmentDirty) {
+      if (image && fitted) {
         try { evaluation = evaluate(points,geometry,currentCrs().code,image.naturalWidth,image.naturalHeight,tpsCorrection?.transform); }
         catch (err) { showError(err); }
       }
@@ -257,12 +271,15 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
         bindText(number, () => point.id);
         const check = document.createElement('input'); check.type = 'checkbox'; check.checked = point.fit; check.disabled = busy || !!capture;
         bindAttribute(check, 'title', () => tr`Punkt ${point.id} für Anpassung verwenden`); bindAttribute(check, "aria-label", () => check.title);
-        check.onchange = () => { point.fit = check.checked; pointsChanged(); }; fitCell.appendChild(check);
+        check.onchange = () => { point.fit = check.checked; pointsChanged({ keepAlignment: true }); }; fitCell.appendChild(check);
         const residual = evaluation?.rows.find(r => r.id === point.id);
         bindText(errorCell, () => residual ? `${formatDistance(residual.error)}${Number.isFinite(residual.pixelError)?' · '+residual.pixelError.toFixed(1)+' px':''}` : '—');
         bindAttribute(errorCell, 'title', () => point.fit ? t('Fit-Punkt') : t('Unabhängiger Kontrollpunkt'));
         const edit = actionButton('pencil', tr`Punktpaar ${point.id} neu setzen`, () => startCapture(point.id));
-        const remove = actionButton('trash-2', tr`Punktpaar ${point.id} löschen`, () => { points = points.filter(p => p.id !== point.id); cancelCapture(); pointsChanged(); });
+        const remove = actionButton('trash-2', tr`Punktpaar ${point.id} löschen`, () => {
+          points = points.filter(p => p.id !== point.id);
+          pointsChanged({ keepAlignment: true });
+        });
         edit.disabled = busy || !!capture; remove.disabled = busy || !!capture;
         actions.append(edit, remove); row.append(number, fitCell, errorCell, actions); ui.pointList.appendChild(row);
         if (!image) continue;
@@ -284,7 +301,17 @@ import { sourceFromTriangles } from './geo/reference-capture.js';
       if (capture?.source && image) L.marker([(1-capture.source.v)*image.naturalHeight, capture.source.u*image.naturalWidth], { icon: markerIcon({ id: capture.id, fit: true }, 'pending'), interactive: false }).addTo(sourceMarks);
       if (capture?.mapSource) L.marker(capture.mapSource, { icon: markerIcon({ id: capture.id, fit: true }, 'pending'), interactive: false }).addTo(targetMarks);
       const lines = [];
+      // The visible transform still gives useful individual residuals, but
+      // its fit statistics no longer describe the current set of anchors.
+      if (alignmentDirty) {
+        evaluation = null;
+        lines.push(t('Abweichungen beziehen sich auf die bisherige Anpassung.'));
+      }
       if (evaluation?.fit) {
+        if (geometry.water) {
+          const count=geometry.water.anchors.length;
+          lines.push(count ? tr`Gewässerabgleich · ${count} zusätzliche Stützpunkte` : t('Projektion per Gewässerabgleich gewählt'));
+        }
         lines.push(t(currentCrs().label)+(geometry.affine ? t(' · affin') : ''));
         const lambda=tpsCorrection?.regularization;
         if (lambda==null) lines.push(t('Lokale Entzerrung aus'));
@@ -358,11 +385,11 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
       const keepAlignment = fitted;
       capture = null; updateCapture(); pointsChanged({ keepAlignment });
     });
-    function prepareGeometry(g,def,img,refs,smoothing) {
+    function prepareGeometry(g,def,img,refs,smoothing,water) {
       const {naturalWidth:w,naturalHeight:h}=img;
       const predict=predictor(g,def,w,h);
-      const correction=smoothing==null ? null : ThinPlateSpline.fitResiduals(refs,w,h,predict,smoothing);
-      return { geometry:{...g,predict}, correction, center:predict(.5,.5) };
+      const correction=smoothing==null ? null : ThinPlateSpline.fitResiduals(water ? refs.concat(water.anchors) : refs,w,h,predict,smoothing);
+      return { geometry:{...g,predict,water}, correction, center:predict(.5,.5) };
     }
     function applyGeometry(code,model,prepared,report) {
       if (model) registerModel(model);
@@ -391,6 +418,30 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
       else candidates.push(entry);
       return entry;
     }
+    function analysisRaster(img) {
+      const canvas=document.createElement('canvas');
+      const scale=Math.min(1,3000/Math.max(img.naturalWidth,img.naturalHeight));
+      canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+      canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+      const ctx=canvas.getContext('2d',{alpha:false});
+      ctx.fillStyle='white';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.imageSmoothingQuality='high';
+      ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      return ctx.getImageData(0,0,canvas.width,canvas.height);
+    }
+    function displayFit(result) {
+      const def=result.model ? ProjectionSearch.definition(result.model) : result.code;
+      const prepared=prepareGeometry(result.g,def,image,points,result.smoothing,result.water);
+      applyGeometry(result.code,result.model,prepared,result.diagnostics);
+      bindText(ui.automationInfo,()=>result.water ? t('Gewässerabgleich aktiv') :
+        prepared.correction ? t('TPS-Korrektur verwendet') : t('Projektionsmodell verwendet'));
+    }
+    compareFit.onclick=()=>{
+      if (!comparison || busy || capture) return;
+      displayFit(geometry.water ? comparison.baseline : comparison.result);
+      refresh();
+    };
     async function automaticFit() {
       if (busy || capture || !image || points.filter(p=>p.fit).length<3) return;
       const previous=ui.automationInfo.textContent;
@@ -398,21 +449,27 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
       try {
         worker=new Worker(new URL('./geo/fit-worker.js',import.meta.url),{type:'module'});
         bindText(ui.notice,()=> '');
-        const result=await new Promise((resolve,reject)=>{
+        const outcome=await new Promise((resolve,reject)=>{
           cancelFit=()=>reject(new Error(t('Suche abgebrochen; bisherige Ausrichtung bleibt erhalten.')));
           setBusy(true);
           worker.onerror=event=>reject(new Error(event.message || t('Anpassung fehlgeschlagen.')));
           worker.onmessage=({data})=>{
             if (data.error) reject(new Error(data.error));
-            else if (data.result) resolve(data.result);
+            else if (data.result) resolve(data);
+            else if (data.stage==='tiles') bindText(ui.automationInfo,()=>data.total ? tr`Gewässerdaten laden · ${data.index}/${data.total}` : t('Gewässerdaten laden …'));
+            else if (data.stage==='match') bindText(ui.automationInfo,()=>t('Gewässerlinien abgleichen …'));
             else bindText(ui.automationInfo,()=>tr`Projektionen prüfen · ${data.index}/${data.total}`);
           };
-          worker.postMessage({points,width:image.naturalWidth,height:image.naturalHeight,choice:ui.projectionChoice.value,tpsMode:ui.tpsMode.value});
+          const types=selectedWater();
+          const raster=types.length ? analysisRaster(image) : null;
+          worker.postMessage({points,width:image.naturalWidth,height:image.naturalHeight,choice:ui.projectionChoice.value,tpsMode:ui.tpsMode.value,types,raster},
+            raster ? [raster.data.buffer] : []);
         });
-        const def=result.model ? ProjectionSearch.definition(result.model) : result.code;
-        const prepared=prepareGeometry(result.g,def,image,points,result.smoothing);
-        applyGeometry(result.code,result.model,prepared,result.diagnostics);
-        bindText(ui.automationInfo,()=>prepared.correction ? t('TPS-Korrektur verwendet') : t('Projektionsmodell verwendet'));
+        displayFit(outcome.result);
+        comparison=outcome.baseline ? outcome : null;
+        if (outcome.reason) bindText(ui.notice,()=>outcome.reason==='tiles' ?
+          t('Gewässerdaten nicht verfügbar. Anpassung nur mit Passpunkten.') :
+          t('Keine sichere Verbesserung durch Gewässerlinien. Anpassung nur mit Passpunkten.'));
         refresh();
       } catch (error) {
         bindText(ui.automationInfo,()=>previous);
@@ -436,7 +493,8 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
     function saveProject() {
       if (!image || !fitted || alignmentDirty || busy || capture) return;
       const viewCenter = map.getCenter().wrap();
-      const project = { format: 'pixelkarte-georeferenzierung', version: 4, image: { name: imageName, data: imageData }, points, alignment: {
+      const project = { format: 'pixelkarte-georeferenzierung', version: geometry.water ? 5 : 4, image: { name: imageName, data: imageData }, points, alignment: {
+        water:geometry.water,
         matrix:matrixFor(geometry,image.naturalWidth), affine:!!geometry.affine, tpsMode:ui.tpsMode.value,
         choice:ui.projectionChoice.value, diagnostics, method: transformMode, code: currentCrs().code, projection: currentCrs().model, center: { lat: imageCenter.lat, lon: imageCenter.lng }, halfWidth: halfWidthSource, rotation, tpsRegularization: transformMode === 'projection+tps' ? tpsCorrection.regularization : undefined }, view: { center: { lat: Math.max(-85,Math.min(85,viewCenter.lat)), lon: viewCenter.lng }, zoom: map.getZoom(), basemap: els.basemap.value, opacity: Number(els.opacity.value), mesh: renderMesh, showSource: ui.showSource.checked, showResiduals: ui.showResiduals.checked } };
       const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }));
@@ -445,7 +503,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
     function validateProject(data) {
       const finite = Number.isFinite;
       const ll = p => p && finite(p.lat) && finite(p.lon) && Math.abs(p.lat) <= 85.05112878 && Math.abs(p.lon) <= 180;
-      if (!data || data.format !== 'pixelkarte-georeferenzierung' || ![1,2,3,4].includes(data.version)) throw new Error(t('Unbekanntes Projektformat oder unbekannte Version.'));
+      if (!data || data.format !== 'pixelkarte-georeferenzierung' || ![1,2,3,4,5].includes(data.version)) throw new Error(t('Unbekanntes Projektformat oder unbekannte Version.'));
       if (typeof data.image?.name !== 'string' || typeof data.image?.data !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$/.test(data.image.data)) throw new Error(t('Projekt enthält kein unterstütztes eingebettetes Bild.'));
       if (!Array.isArray(data.points)) throw new Error(t('Referenzpunktliste fehlt.'));
       const ids = new Set();
@@ -457,7 +515,9 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
       // Retired providers in saved projects use the current reference map.
       if (v && ['esriStreet', 'esriTopo'].includes(v.basemap)) v.basemap = 'reference';
       if (!a || !ll(a.center) || !finite(a.halfWidth) || a.halfWidth <= 0 || !finite(a.rotation) || Math.abs(a.rotation) > 180) throw new Error(t('Ungültige Ausrichtung.'));
-      if (data.version===4) {
+      if (data.version===5 && (!validWaterFit(a.water) || (!!a.water.anchors.length !== (a.method==='projection+tps'))))
+        throw new Error(t('Ungültiger Gewässerabgleich.'));
+      if (data.version>=4) {
         if (!Array.isArray(a.matrix) || a.matrix.length!==4 || !a.matrix.every(finite) ||
             typeof a.affine!=='boolean' || (a.choice!=='' && !choices.some(c=>c.code===a.choice)))
           throw new Error(t('Ungültige Ausrichtung.'));
@@ -474,7 +534,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
         throw new Error(t('Ungültige Ausrichtung.'));
       const method = data.version >= 3 ? a.method : 'projection';
       if (!['projection','projection+tps'].includes(method)) throw new Error(t('Unbekannte Transformationsmethode.'));
-      if (method === 'projection+tps' && data.points.filter(point => point.fit).length < ThinPlateSpline.minimumPoints) throw new Error(t('Zu wenige Fit-Punkte für die gespeicherte TPS-Korrektur.'));
+      if (method === 'projection+tps' && data.points.filter(point => point.fit).length + (data.version===5?a.water.anchors.length:0) < ThinPlateSpline.minimumPoints) throw new Error(t('Zu wenige Fit-Punkte für die gespeicherte TPS-Korrektur.'));
       if(a.projection){
         ProjectionSearch.definition(a.projection);
         if(a.code!=='CUSTOM:'+a.projection.family)throw new Error(t('Projektionscode und Parameter widersprechen sich.'));
@@ -492,16 +552,19 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
         const def=a.projection ? ProjectionSearch.definition(a.projection) : a.code;
         const [cx,cy]=proj4('EPSG:4326',def,[a.center.lon,a.center.lat]);
         const g={cx,cy,hw:a.halfWidth,rot:a.rotation*Math.PI/180,
-          matrix:data.version===4?a.matrix:undefined, affine:data.version===4 && a.affine};
+          matrix:data.version>=4?a.matrix:undefined, affine:data.version>=4 && a.affine};
         const refs=data.points.map(({id,fit,source,target})=>({id,fit,source,target}));
         const smoothing=data.version>=3 && a.method==='projection+tps' ? a.tpsRegularization??1e-8 : null;
-        const prepared=prepareGeometry(g,def,img,refs,smoothing);
+        const water=data.version===5?a.water:undefined;
+        const prepared=prepareGeometry(g,def,img,refs,smoothing,water);
         capture=null;
         installImage(img,data.image.data,data.image.name);
         points=refs;
         nextPointId=points.reduce((m,p)=>Math.max(m,p.id+1),1);
-        ui.projectionChoice.value=data.version===4?a.choice:'';
-        ui.tpsMode.value=data.version===4 ? a.tpsMode??'auto' : 'auto';
+        comparison=null;
+        selectWater(water?.types);
+        ui.projectionChoice.value=data.version>=4?a.choice:'';
+        ui.tpsMode.value=data.version>=4 ? a.tpsMode??'auto' : 'auto';
         applyGeometry(a.code,a.projection,prepared,data.version===4?a.diagnostics:null);
         renderMesh=v.mesh;
         els.opacity.value = v.opacity; bindText(els.opacityValue, () => v.opacity+' %');
@@ -530,6 +593,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
         if (version !== imageLoadVersion) return;
         capture = null; points = []; nextPointId = 1; installImage(img,data,file.name);
         ui.tpsMode.value='auto';
+        selectWater();
         ui.projectionChoice.value=''; geometry=null; imageCenter = map.getCenter(); halfWidthSource = null; rotation = 0; currentCrsIndex = 3;
         invalidateResults(); updateCapture(); bindText(ui.notice, () => ''); refresh();
       } catch (err) { showError(err); }
@@ -542,6 +606,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
     ui.cancelPoint.onclick = cancelCapture;
     ui.clearPoints.onclick = () => { points = []; nextPointId = 1; capture = null; updateCapture(); pointsChanged(); };
     ui.showSource.onchange = () => setSourceVisible(ui.showSource.checked);
+    closeSource.onclick = () => setSourceVisible(false);
     ui.showResiduals.onchange = renderPoints;
     ui.sourceFit.onclick = fitSource;
     document.getElementById('zoomImage').onclick = () => {
@@ -580,6 +645,8 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
           currentCrsIndex, rotation, renderMesh, imageCenter, halfWidthSource, geometry, diagnostics } = previous);
         ui.projectionChoice.value=previous.choice;
         ui.tpsMode.value=previous.tpsMode;
+        selectWater(previous.waterTypes);
+        comparison=previous.comparison;
         capture = null;
         candidates.splice(0, candidates.length, ...previous.candidates);
         for (const entry of candidates) if (entry.def) proj4.defs(entry.code, entry.def);
@@ -622,6 +689,7 @@ Mittel ${formatDistance(evaluation.fit.mean)} · Maximum ${formatDistance(evalua
       },
       onModeChange(active) {
         if (!active) georeferenceSnapshot = {
+          comparison,waterTypes:selectedWater(),
           image, imageName, imageData, points: structuredClone(points), nextPointId, fitted, alignmentDirty,
           transformMode, tpsCorrection, currentCrsIndex, rotation, renderMesh, imageCenter, halfWidthSource, tpsMode:ui.tpsMode.value,
           geometry, diagnostics, choice:ui.projectionChoice.value, candidates: structuredClone(candidates), opacity: els.opacity.value, basemap: els.basemap.value,
